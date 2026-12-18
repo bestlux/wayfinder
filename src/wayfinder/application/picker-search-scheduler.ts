@@ -49,7 +49,7 @@ export class PickerSearchScheduler {
     return this.#viewRevision;
   }
 
-  schedule(stepId: string, query: string): PickerSearchRequest | null {
+  schedule(stepId: string, query: string, timing: "debounced" | "immediate" = "debounced"): PickerSearchRequest | null {
     if (this.#disposed) {
       return null;
     }
@@ -64,6 +64,11 @@ export class PickerSearchScheduler {
     this.#ready = false;
     if (this.#preemptInFlight) this.#abortInFlight();
     this.#clearTimer();
+    if (timing === "immediate") {
+      this.#ready = true;
+      void this.#drain();
+      return request;
+    }
     this.#timer = setTimeout(() => {
       this.#timer = null;
       this.#ready = true;

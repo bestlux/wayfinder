@@ -22,7 +22,7 @@ export class PickerSearchScheduler {
     get viewRevision() {
         return this.#viewRevision;
     }
-    schedule(stepId, query) {
+    schedule(stepId, query, timing = "debounced") {
         if (this.#disposed) {
             return null;
         }
@@ -37,6 +37,11 @@ export class PickerSearchScheduler {
         if (this.#preemptInFlight)
             this.#abortInFlight();
         this.#clearTimer();
+        if (timing === "immediate") {
+            this.#ready = true;
+            void this.#drain();
+            return request;
+        }
         this.#timer = setTimeout(() => {
             this.#timer = null;
             this.#ready = true;

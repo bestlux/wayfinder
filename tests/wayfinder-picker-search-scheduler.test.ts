@@ -26,6 +26,40 @@ describe("PickerSearchScheduler", () => {
     expect(rendered).toEqual([latest]);
   });
 
+  it("renders a discrete action without waiting for the typing delay or replaying a pending query", async () => {
+    const rendered: PickerSearchRequest[] = [];
+    const scheduler = createScheduler(async (request) => {
+      rendered.push(request);
+    });
+    const pending = scheduler.schedule("spell-step", "fa");
+    const facet = scheduler.schedule("spell-step", "fa", "immediate");
+
+    expect(rendered).toEqual([facet]);
+    expect(pending && scheduler.isCurrent(pending)).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(rendered).toEqual([facet]);
+  });
+
+  it("preempts an obsolete search as soon as a discrete equipment action arrives", async () => {
+    const slow = deferred<void>();
+    const signals: AbortSignal[] = [];
+    const scheduler = new PickerSearchScheduler({
+      delayMs: 24,
+      preemptInFlight: true,
+      render: async (_request, context) => {
+        signals.push(context.signal);
+        if (signals.length === 1) await slow.promise;
+      },
+    });
+    scheduler.schedule("gear", "dag");
+    await vi.advanceTimersByTimeAsync(24);
+    const latest = scheduler.schedule("gear", "dag", "immediate");
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    slow.resolve();
+    await vi.runAllTimersAsync();
+    expect(latest && scheduler.isCurrent(latest)).toBe(true);
+  });
+
   it("invalidates in-flight work immediately and runs only the latest settled request next", async () => {
     const firstRender = deferred<void>();
     const rendered: PickerSearchRequest[] = [];

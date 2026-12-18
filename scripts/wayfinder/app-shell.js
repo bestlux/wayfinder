@@ -778,6 +778,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
         event.preventDefault();
         event.stopPropagation();
+        if (action.type === "toggle-rail-level") {
+            const details = target?.closest("details");
+            if (details && target && target.getAttribute("aria-disabled") !== "true") {
+                this.#railLevelDisclosureState = setRailLevelExpansionOverride(this.#railLevelDisclosureState, action.level, action.expanded);
+                details.open = action.expanded;
+                target.dataset.levelOpen = String(action.expanded);
+            }
+            return;
+        }
         this.#rememberInteractiveState();
         if (target?.dataset.wayfinderFocusId?.startsWith("picker-trait")) {
             this.#pendingControlFocusId = target.dataset.wayfinderFocusId;
@@ -871,11 +880,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 this.#pendingStepFocusId = action.stepId;
                 this.#pendingControlFocusId = action.focusId ?? null;
                 this.#pendingActiveStepVisibility = Boolean(action.focusId);
-                this.render(false);
-                break;
-            case "toggle-rail-level":
-                this.#railLevelDisclosureState = setRailLevelExpansionOverride(this.#railLevelDisclosureState, action.level, action.expanded);
-                this.#pendingControlFocusId = `rail-level-${action.level}`;
                 this.render(false);
                 break;
             case "previous-step":

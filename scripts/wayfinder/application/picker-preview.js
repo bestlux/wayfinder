@@ -1,5 +1,6 @@
 import { MODULE_ID } from "../../constants.js";
 import { renderHandlebarsTemplate } from "../../shared/foundry-compat.js";
+import { markWayfinderKeyboardFocus } from "./foundry-keyboard-focus-service.js";
 export async function hydratePickerPreview(inputs, option, buildPreview) {
     if (!option)
         return null;
@@ -68,6 +69,7 @@ export async function showPickerPreview(request) {
         if (!canCommit())
             return;
         pane.innerHTML = html;
+        markWayfinderKeyboardFocus(pane);
         for (const button of pane.querySelectorAll(":scope > .preview-banner > .preview-actions > [data-wayfinder-action]")) {
             button.addEventListener("click", onActionClick);
         }

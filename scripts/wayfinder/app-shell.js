@@ -987,6 +987,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 const prepared = this.#pickerRenderSession;
                 if (!prepared || prepared.session.basePane.stepId !== action.stepId || !(this.element instanceof HTMLElement))
                     break;
+                if (prepared.sourceRevision !== this.#pickerSearchScheduler.sourceRevision) {
+                    // A full render is preparing new choices. Replay the latest preview against that source.
+                    if (this.#activeStepId === action.stepId &&
+                        prepared.session.options.some((row) => row.value === action.value)) {
+                        this.#previewValueByStepId.set(action.stepId, action.value);
+                        this.#pickerSearchScheduler.invalidateView();
+                    }
+                    break;
+                }
                 await showPickerPreview({
                     root: this.element,
                     session: prepared.session,

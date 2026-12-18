@@ -44,7 +44,12 @@ it.skipIf(!chromePath)(
         const path = new URL(route.request().url()).pathname;
         if (path === "/") return route.fulfill({ contentType: "text/html", body: markup });
         if (
-          !["/wayfinder/application/picker-preview.js", "/constants.js", "/shared/foundry-compat.js"].includes(path)
+          ![
+            "/wayfinder/application/picker-preview.js",
+            "/wayfinder/application/foundry-keyboard-focus-service.js",
+            "/constants.js",
+            "/shared/foundry-compat.js",
+          ].includes(path)
         ) {
           return route.abort();
         }
@@ -119,6 +124,7 @@ it.skipIf(!chromePath)(
         releaseDocument();
         await first;
         const lastAction = pane.textContent;
+        const keyboard = pane.querySelector("button")?.dataset.keyboardFocus;
         pane.querySelector("button")?.click();
         const beforeRetry = { reads, clicks, highlighted: [...highlighted], value: previewValueByStepId.get("spells") };
         await show("pack:a", "Failed A", undefined, true);
@@ -132,6 +138,7 @@ it.skipIf(!chromePath)(
           pending,
           firstAction,
           lastAction,
+          keyboard,
           beforeRetry,
           retry,
           recovered,
@@ -143,6 +150,7 @@ it.skipIf(!chromePath)(
         pending: { busy: "true", highlighted: true, noOldAction: true, menuClosed: true },
         firstAction: "A Add to draft",
         lastAction: "Latest B Remove from draft",
+        keyboard: "true",
         beforeRetry: { reads: 3, clicks: 1, highlighted: ["pack:b", "pack:a", "pack:b"], value: "pack:b" },
         retry: true,
         recovered: "Retried A Add to draft",

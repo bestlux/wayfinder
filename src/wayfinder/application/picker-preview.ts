@@ -2,6 +2,7 @@ import { MODULE_ID } from "../../constants.js";
 import { renderHandlebarsTemplate } from "../../shared/foundry-compat.js";
 import type { OptionRecord } from "../../types.js";
 import type { PreviewPane } from "../view-models.js";
+import { markWayfinderKeyboardFocus } from "./foundry-keyboard-focus-service.js";
 import type { PickerRenderInputs, PickerRenderSession } from "./picker-render-session.js";
 
 type BuildPreview = (option: OptionRecord | null, selectedValue: string) => Promise<PreviewPane | null>;
@@ -84,6 +85,7 @@ export async function showPickerPreview(request: PickerPreviewRequest): Promise<
     });
     if (!canCommit()) return;
     pane.innerHTML = html;
+    markWayfinderKeyboardFocus(pane);
     for (const button of pane.querySelectorAll(
       ":scope > .preview-banner > .preview-actions > [data-wayfinder-action]"
     )) {

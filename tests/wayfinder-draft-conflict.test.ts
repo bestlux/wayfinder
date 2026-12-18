@@ -98,7 +98,10 @@ describe("Wayfinder draft conflict recovery", () => {
     const window = await conflictingWindow();
     const controls = new DraftControls();
     const shell = { inert: false };
-    const root = { querySelector: () => shell } as unknown as HTMLElement;
+    const footer = { inert: false };
+    const root = {
+      querySelectorAll: (selector: string) => (selector.includes(".window-content > *") ? [shell, footer] : []),
+    } as unknown as HTMLElement;
     const oldInput = { isConnected: true };
     const queuedRevision = controls.capture(oldInput as HTMLElement);
     const result = await reviewDraftConflict({
@@ -111,6 +114,7 @@ describe("Wayfinder draft conflict recovery", () => {
     expect(result).toBe(true);
     expect(window.persistence.conflicted).toBe(false);
     expect(shell.inert).toBe(true);
+    expect(footer.inert).toBe(true);
     expect(queuedRevision).not.toBe(controls.revision);
     const revision = controls.revision;
     let release!: () => void;

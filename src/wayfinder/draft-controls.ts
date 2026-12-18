@@ -14,8 +14,12 @@ export class DraftControls {
   retire(root: HTMLElement | null): void {
     this.#revision++;
     // Keep the Foundry window header available for Close, even if the replacement fails.
-    const shell = root?.querySelector<HTMLElement>(".wayfinder-shell");
-    if (shell) shell.inert = true;
+    // Foundry unwraps the root template into .window-content. Only its children are replaced.
+    if (root) {
+      for (const pane of root.querySelectorAll<HTMLElement>(".window-content > *, .wayfinder-shell")) {
+        pane.inert = true;
+      }
+    }
   }
 
   mounted(revision: number): void {

@@ -267,28 +267,23 @@ browserIt("recovers render focus from Foundry's late document-body handoff witho
       </main>`);
     await page.addScriptTag({ content: accessibilityScript });
 
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const root = document.querySelector<HTMLElement>("[data-root]")!;
       window.restoreEquipmentFocusAfterRender(root, ["preview"]);
       document.body.tabIndex = -1;
-      let remainingFrames = 4;
-      const moveFocusLate = (): void => {
-        requestAnimationFrame(() => {
-          remainingFrames -= 1;
-          if (remainingFrames === 0) {
-            document.body.focus();
-            return;
-          }
-          moveFocusLate();
-        });
-      };
-      moveFocusLate();
+      const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      for (let frame = 0; frame < 4; frame++) await nextFrame();
+      document.body.focus();
+      // Recovery is frame-based. On a busy machine frame five can arrive after 150 ms.
+      await nextFrame();
     });
-    await page.waitForTimeout(150);
     await expectFocusId(page, "preview");
     await page.keyboard.press("Tab");
     await expectFocusId(page, "buy");
-    await page.waitForTimeout(50);
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 4; frame++)
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
     await expectFocusId(page, "buy");
   } finally {
     await browser.close();

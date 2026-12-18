@@ -872,6 +872,7 @@
 /* ── Preview Pane ──────────────────────────────────────── */
 
 .preview-pane {
+  container: wayfinder-preview / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -912,6 +913,46 @@
   flex-direction: column;
   gap: 0.25rem;
   flex-shrink: 0;
+}
+
+@container wayfinder-stage (min-width: 460px) and (max-width: 700px) {
+  .selection-stage {
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  }
+}
+
+@container wayfinder-preview (max-width: 360px) {
+  .preview-pane .preview-banner {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+
+  .preview-pane .preview-banner img {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  .preview-heading h4 {
+    font-size: 1.15rem;
+    line-height: 1.1;
+  }
+
+  .preview-heading,
+  .preview-description {
+    overflow-wrap: anywhere;
+  }
+
+  .preview-actions {
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+  }
+
+  .preview-actions button {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: auto;
+    white-space: normal;
+  }
 }
 
 /* ── Detail Grid (stat-block style) ────────────────────── */

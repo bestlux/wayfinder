@@ -33,6 +33,12 @@ export class ConfiguredItemHandoffRequiredError extends Error {
         this.reason = cloneData(reason);
     }
 }
+export class EquipmentQuickAddChangedError extends Error {
+    constructor() {
+        super("The purchase options changed while preparing the quick add.");
+        this.name = "EquipmentQuickAddChangedError";
+    }
+}
 export class EquipmentSourceHealthError extends Error {
     diagnostics;
     constructor(diagnostics) {
@@ -80,6 +86,7 @@ export function createEquipmentAcquisitionRuntime(options) {
         throw new TypeError("The drafted equipment size cache limit must be a positive integer.");
     }
     const catalogues = new Map();
+    let packRevision = 0;
     const previewProjector = createEquipmentPreviewProjector();
     const browsePreparedRecordCache = new Map();
     const draftedEquipmentSizeCache = new Map();
@@ -673,6 +680,7 @@ export function createEquipmentAcquisitionRuntime(options) {
             }
         },
         async prepareLine(request) {
+            const startingPackRevision = packRevision;
             const acquisition = requireAcquisition(request);
             const { policy, context } = currentContext(request.actor, request.draft, acquisition);
             const { catalogue } = await requireHealthyCatalogue(policy, context);
@@ -699,6 +707,32 @@ export function createEquipmentAcquisitionRuntime(options) {
                 })
                 : null;
             const funding = resolveRequestedFunding(policy, request.funding ?? { lane: "currency" }, resolved.candidate.level, itemPermanence);
+            if (request.quickAdd) {
+                // The cart, policy and source documents may have changed while the row was
+                // still visible or its authoritative price was being prepared.
+                if (packRevision !== startingPackRevision || request.draft.acquisition !== acquisition) {
+                    throw new EquipmentQuickAddChangedError();
+                }
+                let current;
+                try {
+                    current = currentContext(request.actor, request.draft, acquisition);
+                }
+                catch {
+                    throw new EquipmentQuickAddChangedError();
+                }
+                const titan = titanMaulerProjection(request.draft);
+                if (current.context.draft.accessFactsFingerprint !== context.draft.accessFactsFingerprint ||
+                    (titan.required &&
+                        titan.selectedSourceUuid === null &&
+                        isTitanMaulerEligibleEntry({
+                            ...resolved.candidate,
+                            available: resolved.available,
+                            unavailableReasons: resolved.unavailableReasons,
+                            policyDecision: resolved.policyDecision,
+                        }))) {
+                    throw new EquipmentQuickAddChangedError();
+                }
+            }
             return {
                 schemaVersion: 1,
                 lineId: request.lineId ?? mintLineId(),
@@ -1025,6 +1059,7 @@ export function createEquipmentAcquisitionRuntime(options) {
             }
         },
         invalidatePack(packId) {
+            packRevision++;
             browsePreparedRecordCache.clear();
             draftedEquipmentSizeCache.clear();
             for (const catalogue of catalogues.values())

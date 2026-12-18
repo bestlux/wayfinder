@@ -6,6 +6,7 @@ import {
   commitTitanMaulerLineSynchronization,
   createEquipmentAcquisitionRuntime,
   type EquipmentAcquisitionRuntime,
+  EquipmentQuickAddChangedError,
   EquipmentSourceHealthError,
   MAX_UI_RECORD_VARIANTS_PER_ENTRY,
 } from "../src/wayfinder/application/equipment-acquisition-runtime-service";
@@ -2431,6 +2432,56 @@ describe("equipment acquisition runtime", () => {
     await expect(
       over.runtime.uiAdapter.prepareTitanMaulerLine({ ...over.request, sourceUuid: DAGGER_UUID })
     ).rejects.toThrow(/9 gp or less/i);
+  });
+
+  it("blocks a queued coin shortcut after Titan Mauler reopens, while keeping explicit purchases available", async () => {
+    const axe = dagger({ id: "axe", name: "Axe", priceGp: 1 });
+    const blade = dagger({ priceGp: 1 });
+    const { runtime, request } = fixture({
+      getIndex: vi.fn(async () => [axe, blade]),
+      getDocument: vi.fn(async (id) => document(id === "axe" ? axe : blade)),
+    });
+    selectGiantInstinct(request.draft);
+    const granted = await runtime.uiAdapter.prepareTitanMaulerLine({
+      ...request,
+      sourceUuid: `Compendium.${PACK_ID}.Item.axe`,
+    });
+    request.draft.acquisition = { ...request.draft.acquisition!, lines: [granted] };
+    const buy = { ...request, sourceUuid: DAGGER_UUID, funding: { lane: "currency" as const } };
+    await expect(runtime.uiAdapter.prepareLine({ ...buy, quickAdd: true })).resolves.toMatchObject({
+      funding: buy.funding,
+    });
+    request.draft.acquisition = { ...request.draft.acquisition, lines: [] };
+    await expect(runtime.uiAdapter.prepareLine({ ...buy, quickAdd: true })).rejects.toBeInstanceOf(
+      EquipmentQuickAddChangedError
+    );
+    await expect(runtime.uiAdapter.prepareLine(buy)).resolves.toMatchObject({ funding: buy.funding });
+  });
+
+  it.each([
+    "policy",
+    "pack",
+  ] as const)("rejects a quick add when the %s changes during price preparation", async (drift) => {
+    const source = dagger({ priceGp: 1 });
+    const currentPolicy = { ...policy() };
+    const { runtime, request } = fixture(
+      {
+        getIndex: vi.fn(async () => [source]),
+        getDocument: vi.fn(async () => document(source)),
+      },
+      {
+        policy: currentPolicy,
+        preparePhysicalItem: (input) => {
+          if (drift === "pack") runtime.invalidatePack(PACK_ID);
+          else currentPolicy.rarityPolicy = { blanketCeiling: "uncommon" };
+          return prepareTestPhysicalItem(input);
+        },
+      }
+    );
+    await expect(
+      runtime.uiAdapter.prepareLine({ ...request, sourceUuid: DAGGER_UUID, quickAdd: true })
+    ).rejects.toBeInstanceOf(EquipmentQuickAddChangedError);
+    expect(request.draft.acquisition?.lines).toHaveLength(0);
   });
 
   it("invalidates the active Titan facet when a catalogue choice is selected", async () => {

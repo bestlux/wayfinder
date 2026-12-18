@@ -23,6 +23,8 @@ export interface StartingEquipmentUiAdapter {
   prepareLine(
     request: StartingEquipmentUiRequest & {
       readonly sourceUuid: string;
+      /** A catalogue shortcut must still be an unambiguous purchase after preparation. */
+      readonly quickAdd?: boolean;
       /** Revalidation keeps an existing cart line's transaction identity. */
       readonly lineId?: string;
       readonly funding?: { readonly lane: "currency" } | { readonly lane: "allowance"; readonly allowanceId: string };

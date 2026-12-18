@@ -32,7 +32,7 @@ import { applyDraftLifecycle, buildApplyAttemptDraft, clearDraftLifecycle, hasAp
 import { DraftPersistenceCoordinator } from "./application/draft-persistence-service.js";
 import { assertDraftSideEffectAllowed, assertFailedApplyRecoveryCandidateCurrent, capturePersistedDraftPrecondition, clearDraftWithWriteGuard, PersistedDraftWriteGuard, readPersistedDraftSnapshot, saveDraftWithWriteGuard, updateActorWithPersistedDraftPrecondition, WayfinderDraftWriteConflictError, } from "./application/draft-write-guard.js";
 import { equipmentLineFocusId, restoreEquipmentFocusAfterRender, STARTING_EQUIPMENT_REVIEW_FOCUS_ID, STARTING_EQUIPMENT_STATUS_FOCUS_ID, startingEquipmentFocusCandidates, } from "./application/equipment-accessibility.js";
-import { ConfiguredItemHandoffRequiredError, commitTitanMaulerLineSynchronization, getFoundryEquipmentAcquisitionRuntime, } from "./application/equipment-acquisition-runtime-service.js";
+import { ConfiguredItemHandoffRequiredError, commitTitanMaulerLineSynchronization, EquipmentQuickAddChangedError, getFoundryEquipmentAcquisitionRuntime, } from "./application/equipment-acquisition-runtime-service.js";
 import { createEquipmentAcquisitionExecutionSession } from "./application/equipment-acquisition-session-service.js";
 import { profileEquipmentStage } from "./application/equipment-performance-profiler.js";
 import { assertEquipmentApplyAuthority, requiresEquipmentStartConfirmation, } from "./application/equipment-policy-service.js";
@@ -1776,11 +1776,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 ...this.#startingEquipmentUiRequest(step),
                 sourceUuid,
                 funding,
+                quickAdd: quickAddPriceCopper !== undefined,
             });
             if (quickAddPriceCopper !== undefined) {
                 if (line.sourceUuid !== sourceUuid ||
                     !canCommitEquipmentQuickAdd(this.#requireDraft(), line, quickAddPriceCopper)) {
-                    throw new StartingEquipmentCommandBlockedError(localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged"));
+                    throw new EquipmentQuickAddChangedError();
                 }
             }
             else {
@@ -1803,7 +1804,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 });
                 return;
             }
-            const failure = error instanceof ConfiguredItemHandoffRequiredError
+            const failure = error instanceof ConfiguredItemHandoffRequiredError || error instanceof EquipmentQuickAddChangedError
                 ? new StartingEquipmentCommandBlockedError(localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged"))
                 : error;
             reportUnexpectedStartingEquipmentError(failure, { operation: "add-item", stepId });

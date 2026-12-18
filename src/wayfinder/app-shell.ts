@@ -125,6 +125,7 @@ import {
 import {
   ConfiguredItemHandoffRequiredError,
   commitTitanMaulerLineSynchronization,
+  EquipmentQuickAddChangedError,
   getFoundryEquipmentAcquisitionRuntime,
 } from "./application/equipment-acquisition-runtime-service.js";
 import { createEquipmentAcquisitionExecutionSession } from "./application/equipment-acquisition-session-service.js";
@@ -2361,15 +2362,14 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         ...this.#startingEquipmentUiRequest(step),
         sourceUuid,
         funding,
+        quickAdd: quickAddPriceCopper !== undefined,
       });
       if (quickAddPriceCopper !== undefined) {
         if (
           line.sourceUuid !== sourceUuid ||
           !canCommitEquipmentQuickAdd(this.#requireDraft(), line, quickAddPriceCopper)
         ) {
-          throw new StartingEquipmentCommandBlockedError(
-            localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged")
-          );
+          throw new EquipmentQuickAddChangedError();
         }
       } else {
         const focusLineId =
@@ -2392,7 +2392,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return;
       }
       const failure =
-        error instanceof ConfiguredItemHandoffRequiredError
+        error instanceof ConfiguredItemHandoffRequiredError || error instanceof EquipmentQuickAddChangedError
           ? new StartingEquipmentCommandBlockedError(
               localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged")
             )

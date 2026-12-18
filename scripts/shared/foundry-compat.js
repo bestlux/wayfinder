@@ -5,6 +5,13 @@ export function preloadHandlebarsTemplates(paths) {
     }
     return loadTemplates(paths);
 }
+export function renderHandlebarsTemplate(path, context) {
+    const renderTemplate = compatGlobals().foundry?.applications?.handlebars?.renderTemplate;
+    if (typeof renderTemplate !== "function") {
+        throw new Error("Foundry v14 handlebars template renderer is unavailable.");
+    }
+    return renderTemplate(path, context);
+}
 export async function enrichHtml(content, options = {}) {
     const textEditor = compatGlobals().foundry?.applications?.ux?.TextEditor;
     const implementation = textEditor?.implementation;

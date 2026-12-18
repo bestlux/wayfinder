@@ -2,7 +2,7 @@
   <div class="picker-filter-bar">
     {{#each activePane.filterGroups}}
       <section class="picker-filter-menu{{#if isOpen}} is-open{{/if}}" data-wayfinder-filter-menu data-step-id="{{../activePane.stepId}}" data-filter-kind="{{key}}">
-        <button type="button" class="picker-filter-trigger{{#if selectedCount}} is-active{{/if}}{{#if isOpen}} is-open{{/if}}" data-wayfinder-action="toggle-picker-filter-menu" data-step-id="{{../activePane.stepId}}" data-filter-kind="{{key}}" aria-expanded="{{#if isOpen}}true{{else}}false{{/if}}">
+        <button type="button" class="picker-filter-trigger{{#if selectedCount}} is-active{{/if}}{{#if isOpen}} is-open{{/if}}" data-wayfinder-action="toggle-picker-filter-menu" data-wayfinder-focus-id="picker-filter-trigger:{{key}}" data-step-id="{{../activePane.stepId}}" data-filter-kind="{{key}}" aria-expanded="{{#if isOpen}}true{{else}}false{{/if}}">
           <span class="picker-filter-trigger-copy">
             <span class="picker-filter-label">{{label}}</span>
             <span class="picker-filter-summary">{{summaryLabel}}</span>
@@ -29,7 +29,7 @@
                   <span class="picker-level-range-label">From</span>
                   <div class="picker-level-range-values">
                     {{#each values}}
-                      <button type="button" class="picker-level-range-value{{#if minimumSelected}} is-selected{{/if}}" data-wayfinder-action="set-picker-level-range" data-step-id="{{../../activePane.stepId}}" data-minimum="{{minimumRangeStart}}" data-maximum="{{minimumRangeEnd}}" aria-pressed="{{#if minimumSelected}}true{{else}}false{{/if}}">{{label}}</button>
+                      <button type="button" class="picker-level-range-value{{#if minimumSelected}} is-selected{{/if}}" data-wayfinder-action="set-picker-level-range" data-wayfinder-focus-id="picker-level-minimum:{{value}}" data-step-id="{{../../activePane.stepId}}" data-minimum="{{minimumRangeStart}}" data-maximum="{{minimumRangeEnd}}" aria-pressed="{{#if minimumSelected}}true{{else}}false{{/if}}">{{label}}</button>
                     {{/each}}
                   </div>
                 </div>
@@ -38,7 +38,7 @@
                   <span class="picker-level-range-label">Through</span>
                   <div class="picker-level-range-values">
                     {{#each values}}
-                      <button type="button" class="picker-level-range-value{{#if maximumSelected}} is-selected{{/if}}" data-wayfinder-action="set-picker-level-range" data-step-id="{{../../activePane.stepId}}" data-minimum="{{maximumRangeStart}}" data-maximum="{{maximumRangeEnd}}" aria-pressed="{{#if maximumSelected}}true{{else}}false{{/if}}">{{label}}</button>
+                      <button type="button" class="picker-level-range-value{{#if maximumSelected}} is-selected{{/if}}" data-wayfinder-action="set-picker-level-range" data-wayfinder-focus-id="picker-level-maximum:{{value}}" data-step-id="{{../../activePane.stepId}}" data-minimum="{{maximumRangeStart}}" data-maximum="{{maximumRangeEnd}}" aria-pressed="{{#if maximumSelected}}true{{else}}false{{/if}}">{{label}}</button>
                     {{/each}}
                   </div>
                 </div>
@@ -46,7 +46,7 @@
             {{else}}
               <div class="picker-filter-options" data-wayfinder-scroll-id="{{../activePane.stepId}}:filter:{{key}}">
                 {{#each options}}
-                  <button type="button" class="picker-filter-option{{#if selected}} is-selected{{/if}}" data-wayfinder-action="toggle-picker-filter" data-step-id="{{../../activePane.stepId}}" data-filter-kind="{{../key}}" data-value="{{value}}">
+                  <button type="button" class="picker-filter-option{{#if selected}} is-selected{{/if}}" data-wayfinder-action="toggle-picker-filter" data-wayfinder-focus-id="picker-filter:{{../key}}:{{value}}" data-step-id="{{../../activePane.stepId}}" data-filter-kind="{{../key}}" data-value="{{value}}">
                     <span class="picker-filter-check">{{#if selected}}<i class="fa-solid fa-check"></i>{{/if}}</span>
                     <span class="picker-filter-option-label">{{label}}</span>
                     <span class="picker-filter-count">{{count}}</span>
@@ -88,7 +88,7 @@
     {{/if}}
 
     {{#if activePane.activeFilterCount}}
-      <button type="button" class="secondary compact picker-filter-clear" data-wayfinder-action="clear-picker-filters" data-step-id="{{activePane.stepId}}">
+      <button type="button" class="secondary compact picker-filter-clear" data-wayfinder-action="clear-picker-filters" data-wayfinder-focus-id="picker-clear" data-step-id="{{activePane.stepId}}">
         Clear filters
       </button>
     {{/if}}

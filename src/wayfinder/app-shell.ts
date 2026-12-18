@@ -156,6 +156,7 @@ import {
   resolveSelectionSlug,
   resolveSelectionTraits,
 } from "./application/option-context-service.js";
+import { closePickerMenu, markPickerPreview, showPickerPreview } from "./application/picker-preview.js";
 import { derivePickerRenderSession, type PickerRenderSession } from "./application/picker-render-session.js";
 import { type PickerSearchRequest, PickerSearchScheduler } from "./application/picker-search-scheduler.js";
 import { PickerTraitSearch } from "./application/picker-trait-search.js";
@@ -381,7 +382,7 @@ interface FoundryDialogApiLike {
 const PICKER_COUNT_PART = "picker-count";
 const PICKER_RESULTS_PART = "picker-results";
 const PICKER_SEARCH_PARTS = [PICKER_COUNT_PART, PICKER_RESULTS_PART] as const;
-const PICKER_SEARCH_DELAY_MS = 40;
+const PICKER_SEARCH_DELAY_MS = 24;
 
 export class WayfinderApp extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
@@ -993,6 +994,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if (context.wayfinderRenderScope === "picker-search") {
       const results = root.querySelector<HTMLElement>(`[data-application-part="${PICKER_RESULTS_PART}"]`);
       if (results) {
+        // A preview may have changed while this list was being rendered.
+        const previewValue = this.#pickerRenderSession?.session.previewValue;
+        if (previewValue) markPickerPreview(results, previewValue);
+        if (!this.#openPickerFilterMenu) closePickerMenu(results);
         bindWayfinderInteractions(
           results,
           {
@@ -1008,6 +1013,16 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
           this.#scrollById,
           null
         );
+        const focus = this.#pendingControlFocusId;
+        if (focus?.startsWith("picker-")) {
+          this.#pendingControlFocusId = null;
+          const target =
+            this.#pickerTraitSearch.focusTarget(results, focus) ??
+            results.querySelector<HTMLElement>(`[data-wayfinder-focus-id="${CSS.escape(focus)}"]`) ??
+            results.querySelector<HTMLElement>(".picker-filter-trigger") ??
+            root.querySelector<HTMLElement>("[data-wayfinder-search]");
+          target?.focus({ preventScroll: true });
+        }
       }
       this.#pendingSearchFocus = null;
       return;
@@ -1242,7 +1257,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
     this.#rememberInteractiveState();
-    if (target?.dataset.wayfinderFocusId?.startsWith("picker-trait")) {
+    if (target?.dataset.wayfinderFocusId?.startsWith("picker-")) {
       this.#pendingControlFocusId = target.dataset.wayfinderFocusId;
     }
     if (!isStartingEquipmentViewOnlyAction(action)) {
@@ -1355,10 +1370,25 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       case "next-step":
         await this.#moveStep(1);
         break;
-      case "preview-option":
-        this.#previewValueByStepId.set(action.stepId, action.value);
-        this.render(false);
+      case "preview-option": {
+        const prepared = this.#pickerRenderSession;
+        if (!prepared || prepared.session.basePane.stepId !== action.stepId || !(this.element instanceof HTMLElement))
+          break;
+        await showPickerPreview({
+          root: this.element,
+          session: prepared.session,
+          value: action.value,
+          previewValueByStepId: this.#previewValueByStepId,
+          buildPreview: (...args) => this._buildRenderPreview(...args),
+          isCurrent: () =>
+            this.#pickerRenderSession === prepared &&
+            this.#activeStepId === action.stepId &&
+            prepared.sourceRevision === this.#pickerSearchScheduler.sourceRevision &&
+            this.actor.apps[this.id] === this,
+          onActionClick: this.#onActionClick,
+        });
         break;
+      }
       case "select-option":
         await this.#chooseOption(action.stepId, action.value);
         break;
@@ -1374,7 +1404,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
           ...current,
           traits: toggleFeatTraitFilter(current.traits, action.value, action.mode),
         });
-        this.render(false);
+        this.#refreshPickerFilters(action.stepId);
         break;
       }
       case "set-picker-level-range":
@@ -1623,6 +1653,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
 
     this.#openPickerFilterMenu = null;
+    if (this.#pendingControlFocusId?.startsWith("picker-")) this.#pendingControlFocusId = null;
     this.#searchByStepId.set(stepId, input.value);
     this.#pickerSearchScheduler.schedule(stepId, input.value);
   };
@@ -1746,7 +1777,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#pickerSearchScheduler.isCurrent(request) &&
       prepared?.sourceRevision === request.sourceRevision &&
       prepared.session.basePane.stepId === request.stepId &&
-      this.#searchByStepId.get(request.stepId) === request.query &&
+      (this.#searchByStepId.get(request.stepId) ?? "") === request.query &&
       root instanceof HTMLElement &&
       hasPickerPartTargets(root, request.stepId)
     );
@@ -4082,18 +4113,20 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.render(false);
   }
 
+  #refreshPickerFilters(stepId: string): void {
+    this.#pickerSearchScheduler.schedule(stepId, this.#searchByStepId.get(stepId) ?? "", "immediate");
+  }
+
   #togglePickerFilterMenu(stepId: string, filterKind: PickerFilterMenuKind): void {
-    this.#statusNote = null;
     if (this.#openPickerFilterMenu?.stepId === stepId && this.#openPickerFilterMenu.filterKind === filterKind) {
       this.#openPickerFilterMenu = null;
     } else {
       this.#openPickerFilterMenu = { stepId, filterKind };
     }
-    this.render(false);
+    this.#refreshPickerFilters(stepId);
   }
 
   #togglePickerFilter(stepId: string, filterKind: PickerFilterKind, value: string): void {
-    this.#statusNote = null;
     const next = togglePickerFilterValue(
       this.#pickerFiltersByStepId.get(stepId) ?? emptyPickerFilterState(),
       filterKind,
@@ -4104,27 +4137,25 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     } else {
       this.#pickerFiltersByStepId.set(stepId, next);
     }
-    this.render(false);
+    this.#refreshPickerFilters(stepId);
   }
 
   #setPickerLevelRange(stepId: string, minimum: number, maximum: number): void {
-    this.#statusNote = null;
     const current = normalizePickerFilterState(this.#pickerFiltersByStepId.get(stepId) ?? emptyPickerFilterState());
     this.#pickerFiltersByStepId.set(stepId, {
       ...current,
       levelRange: { minimum, maximum },
     });
-    this.render(false);
+    this.#refreshPickerFilters(stepId);
   }
 
   #clearPickerFilters(stepId: string): void {
-    this.#statusNote = null;
     if (this.#pickerFiltersByStepId.get(stepId)?.traits) {
       this.#pendingControlFocusId = "picker-traits-trigger";
     }
     this.#pickerTraitSearch.clear(stepId);
     if (this.#pickerFiltersByStepId.delete(stepId)) {
-      this.render(false);
+      this.#refreshPickerFilters(stepId);
     }
   }
 }

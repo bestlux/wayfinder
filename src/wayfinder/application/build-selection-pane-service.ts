@@ -34,6 +34,7 @@ import type {
   SingletonChoiceStepPane,
   SpellChoiceStepPane,
 } from "../view-models.js";
+import { hydratePickerPreview } from "./picker-preview.js";
 import {
   createPickerRenderSession,
   derivePickerRenderProjection,
@@ -157,29 +158,21 @@ export async function buildSelectionPane(
   };
   const projection = derivePickerRenderProjection(renderInputs, renderState);
   const contextNote = await deps.buildContextNote(step, optionContext);
+  const previewValue = resolvePreviewValue(
+    step.id,
+    projection.visibleOptions,
+    options,
+    selectedPickerValues[0] ?? "",
+    deps.previewValueByStepId
+  );
+  const preview = await hydratePickerPreview(
+    renderInputs,
+    options.find((option) => option.value === previewValue),
+    deps.buildPreview
+  );
 
   if (step.kind === "spell-choice") {
     const selectedSelections = deps.draft.spellChoices[step.slotId] ?? [];
-    const selectedValues = selectedPickerValues;
-    const previewValue = resolvePreviewValue(
-      step.id,
-      projection.visibleOptions,
-      options,
-      selectedValues[0] ?? "",
-      deps.previewValueByStepId
-    );
-    const previewBase = previewValue
-      ? await deps.buildPreview(
-          options.find((option) => option.value === previewValue) ?? null,
-          selectedValues.includes(previewValue) ? previewValue : ""
-        )
-      : null;
-    const preview = previewBase
-      ? {
-          ...previewBase,
-          selectedLabel: selectedValues.includes(previewValue) ? "Added to draft" : "Add to draft",
-        }
-      : null;
 
     const pane = buildSpellChoicePane({
       step,
@@ -224,23 +217,11 @@ export async function buildSelectionPane(
     return pane;
   }
 
-  const selectedValue = selectedValueFor(step, deps.draft);
-  const previewValue = resolvePreviewValue(
-    step.id,
-    projection.visibleOptions,
-    options,
-    selectedValue,
-    deps.previewValueByStepId
-  );
-  const preview = previewValue
-    ? await deps.buildPreview(options.find((option) => option.value === previewValue) ?? null, selectedValue)
-    : null;
-
   const pane = buildPickItemPane({
     step,
     search: projection.search,
     activeFilterCount: projection.activeFilterCount,
-    selectedValue,
+    selectedValue: selectedPickerValues[0] ?? "",
     selectedLabel: selectedSelection(step, deps.draft)?.name ?? null,
     filterGroups: projection.filterGroups,
     traitFilter: projection.traitFilter,

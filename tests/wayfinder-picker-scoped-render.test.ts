@@ -5,6 +5,20 @@ import { describe, expect, it } from "vitest";
 const appSource = readFileSync(resolve("src/wayfinder/app-shell.ts"), "utf8");
 
 describe("wayfinder scoped picker search rendering", () => {
+  it("uses the prepared session for browsing before the first keystroke and between keystrokes", () => {
+    const browse = sourceBetween('case "preview-option":', 'case "toggle-ancestry-mode":');
+    const filters = sourceBetween("  #refreshPickerFilters(stepId: string)", "function isPickerSearchRender");
+    const canCommit = sourceBetween("  #canCommitPickerSearch(request:", "  #onScrollableScroll =");
+    expect(browse).toContain("showPickerPreview(");
+    expect(browse).toContain("this.#refreshPickerFilters(action.stepId)");
+    expect(browse).not.toContain("this.render(");
+    expect(filters).not.toContain("this.render(");
+    expect(filters).toContain(
+      'this.#pickerSearchScheduler.schedule(stepId, this.#searchByStepId.get(stepId) ?? "", "immediate")'
+    );
+    expect(canCommit).toContain('(this.#searchByStepId.get(request.stepId) ?? "") === request.query');
+  });
+
   it("schedules search without requesting a full application render", () => {
     const handler = sourceBetween("#onSearchInput =", "#onEquipmentSearchInput =");
 

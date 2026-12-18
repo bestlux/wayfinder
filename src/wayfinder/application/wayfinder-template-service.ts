@@ -21,6 +21,7 @@ export const WAYFINDER_TEMPLATE_PATHS = [
   `modules/${MODULE_ID}/templates/wayfinder/starting-equipment-status.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/acquisition-receipt.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/pick-pane.hbs`,
+  `modules/${MODULE_ID}/templates/wayfinder/picker-preview.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/picker-result-count.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/picker-filter-bar.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/pick-results.hbs`,

@@ -9,8 +9,8 @@ const actions = readFileSync(resolve("src/wayfinder/actions.ts"), "utf8");
 const stableCatalogue = readFileSync(resolve("src/wayfinder/application/equipment-stable-catalogue.ts"), "utf8");
 
 describe("starting equipment search isolation", () => {
-  it("uses the measured equipment debounce without changing ordinary picker timing", () => {
-    expect(appShell).toContain("const PICKER_SEARCH_DELAY_MS = 40;");
+  it("keeps equipment and ordinary picker input scheduling independent", () => {
+    expect(appShell).toContain("const PICKER_SEARCH_DELAY_MS = 24;");
     expect(appShell).toMatch(
       /#pickerSearchScheduler = new PickerSearchScheduler\(\{\s*delayMs: PICKER_SEARCH_DELAY_MS,/
     );

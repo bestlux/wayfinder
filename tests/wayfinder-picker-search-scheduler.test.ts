@@ -8,18 +8,22 @@ describe("PickerSearchScheduler", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("coalesces rapid input into the latest query", async () => {
+  it("coalesces the live profile's 8ms keystrokes at the shorter picker delay", async () => {
     const rendered: PickerSearchRequest[] = [];
-    const scheduler = createScheduler(async (request) => {
-      rendered.push(request);
+    const scheduler = new PickerSearchScheduler({
+      delayMs: 24,
+      render: async (request) => {
+        rendered.push(request);
+      },
     });
 
-    scheduler.schedule("spell-step", "f");
-    scheduler.schedule("spell-step", "fa");
-    scheduler.schedule("spell-step", "fal");
+    for (const query of ["f", "fa", "fal", "fals"]) {
+      scheduler.schedule("spell-step", query);
+      await vi.advanceTimersByTimeAsync(8);
+    }
     const latest = scheduler.schedule("spell-step", "false");
 
-    await vi.advanceTimersByTimeAsync(39);
+    await vi.advanceTimersByTimeAsync(23);
     expect(rendered).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
 

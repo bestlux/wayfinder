@@ -9,6 +9,10 @@
       "WeaponReason": "Requires choosing a one-handed, nonmagical, nonconsumable weapon. Wayfinder cannot yet choose that physical item and safely track its grant.",
       "ShieldReason": "Requires choosing a nonmagical shield. Wayfinder cannot yet choose that physical item and safely track its grant."
     },
+    "PickerPreview": {
+      "Loading": "Loading preview…",
+      "Retry": "Preview unavailable. Select this row again to retry."
+    },
     "FeatTraits": {
       "Label": "Traits",
       "All": "All",

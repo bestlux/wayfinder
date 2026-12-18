@@ -6,6 +6,7 @@ import { buildSingletonChoicePane } from "../panes/singleton-choice-pane.js";
 import { buildSpellChoicePane } from "../panes/spell-pane.js";
 import { canGrantRestrictedSpellRarityAccess, withRestrictedSpellRarityAccess, } from "../spell-choice/rarity-access.js";
 import { evaluateSpellRarityAttestation, spellRarityAttestationBasisLabel, } from "../spell-choice/rarity-attestation.js";
+import { hydratePickerPreview } from "./picker-preview.js";
 import { createPickerRenderSession, derivePickerRenderProjection, } from "./picker-render-session.js";
 export async function buildSelectionPane(step, effectiveBuildState, deps) {
     const selectedLabel = async () => deps.stepEvaluation?.status ?? deps.resolveStepStatus(step, effectiveBuildState);
@@ -75,19 +76,10 @@ export async function buildSelectionPane(step, effectiveBuildState, deps) {
     };
     const projection = derivePickerRenderProjection(renderInputs, renderState);
     const contextNote = await deps.buildContextNote(step, optionContext);
+    const previewValue = resolvePreviewValue(step.id, projection.visibleOptions, options, selectedPickerValues[0] ?? "", deps.previewValueByStepId);
+    const preview = await hydratePickerPreview(renderInputs, options.find((option) => option.value === previewValue), deps.buildPreview);
     if (step.kind === "spell-choice") {
         const selectedSelections = deps.draft.spellChoices[step.slotId] ?? [];
-        const selectedValues = selectedPickerValues;
-        const previewValue = resolvePreviewValue(step.id, projection.visibleOptions, options, selectedValues[0] ?? "", deps.previewValueByStepId);
-        const previewBase = previewValue
-            ? await deps.buildPreview(options.find((option) => option.value === previewValue) ?? null, selectedValues.includes(previewValue) ? previewValue : "")
-            : null;
-        const preview = previewBase
-            ? {
-                ...previewBase,
-                selectedLabel: selectedValues.includes(previewValue) ? "Added to draft" : "Add to draft",
-            }
-            : null;
         const pane = buildSpellChoicePane({
             step,
             search: projection.search,
@@ -125,16 +117,11 @@ export async function buildSelectionPane(step, effectiveBuildState, deps) {
         deps.onPickerRenderSession?.(createPickerRenderSession(renderInputs, pane, previewValue));
         return pane;
     }
-    const selectedValue = selectedValueFor(step, deps.draft);
-    const previewValue = resolvePreviewValue(step.id, projection.visibleOptions, options, selectedValue, deps.previewValueByStepId);
-    const preview = previewValue
-        ? await deps.buildPreview(options.find((option) => option.value === previewValue) ?? null, selectedValue)
-        : null;
     const pane = buildPickItemPane({
         step,
         search: projection.search,
         activeFilterCount: projection.activeFilterCount,
-        selectedValue,
+        selectedValue: selectedPickerValues[0] ?? "",
         selectedLabel: selectedSelection(step, deps.draft)?.name ?? null,
         filterGroups: projection.filterGroups,
         traitFilter: projection.traitFilter,

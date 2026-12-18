@@ -644,7 +644,7 @@ describe("wayfinder selection pane service", () => {
     expect(pane.filterGroups.map((group) => group.key)).toEqual(["level"]);
     expect(pane.preview).toMatchObject({
       title: "Heal",
-      selectedLabel: "Added to draft",
+      selectedLabel: "Remove from draft",
     });
     expect(pane.rarityAccess).toEqual({
       visible: true,

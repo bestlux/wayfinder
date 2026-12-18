@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enrichHtml, foundryDeleteValue, preloadHandlebarsTemplates, resolveUuid } from "../src/shared/foundry-compat";
+import {
+  enrichHtml,
+  foundryDeleteValue,
+  preloadHandlebarsTemplates,
+  renderHandlebarsTemplate,
+  resolveUuid,
+} from "../src/shared/foundry-compat";
 
 const testGlobals = globalThis as typeof globalThis & {
   foundry?: unknown;
@@ -24,6 +30,14 @@ describe("Foundry v14 compatibility helpers", () => {
       "loaded:templates/wayfinder/pick-pane.hbs",
     ]);
     expect(loadTemplates).toHaveBeenCalledWith(["templates/wayfinder/pick-pane.hbs"]);
+  });
+
+  it("renders a preloaded partial through the v14 handlebars namespace", async () => {
+    const renderTemplate = vi.fn(async () => "<header>Shield</header>");
+    testGlobals.foundry = { applications: { handlebars: { renderTemplate } } };
+    const context = { activePane: { title: "Shield" } };
+    await expect(renderHandlebarsTemplate("preview.hbs", context)).resolves.toBe("<header>Shield</header>");
+    expect(renderTemplate).toHaveBeenCalledWith("preview.hbs", context);
   });
 
   it("enriches HTML through the configured v14 TextEditor implementation", async () => {

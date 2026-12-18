@@ -12,6 +12,7 @@ interface FoundryV14ApiLike {
   applications?: {
     handlebars?: {
       loadTemplates?: FoundryTemplateLoader;
+      renderTemplate?: (path: string, context: Record<string, unknown>) => Promise<string>;
     };
     ux?: {
       TextEditor?: FoundryTextEditorLike;
@@ -38,6 +39,15 @@ export function preloadHandlebarsTemplates(paths: string[] | Record<string, stri
   }
 
   return loadTemplates(paths);
+}
+
+export function renderHandlebarsTemplate(path: string, context: Record<string, unknown>): Promise<string> {
+  const renderTemplate = compatGlobals().foundry?.applications?.handlebars?.renderTemplate;
+  if (typeof renderTemplate !== "function") {
+    throw new Error("Foundry v14 handlebars template renderer is unavailable.");
+  }
+
+  return renderTemplate(path, context);
 }
 
 export async function enrichHtml(content: string, options: Record<string, unknown> = {}): Promise<string> {

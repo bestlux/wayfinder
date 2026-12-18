@@ -221,7 +221,7 @@ export function hasApplyRecoveryState(draft) {
 }
 export class WayfinderRecoveryDraftConflictError extends Error {
     constructor() {
-        super("This actor has a newer partial-Apply recovery draft. Reopen Wayfinder before changing or saving it.");
+        super("This actor has a newer partial-Apply recovery draft. Review the conflict before changing or saving it.");
         this.name = "WayfinderRecoveryDraftConflictError";
     }
 }

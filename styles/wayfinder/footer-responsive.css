@@ -35,7 +35,16 @@
 }
 
 .footer-save-status.error {
-  color: #8f1f1f;
+  color: #ffb9ae;
+}
+
+.footer-save-retry[hidden] {
+  display: none;
+}
+
+.footer-save-status:not([hidden]):has([data-wayfinder-action="review-draft-conflict"]:not([hidden])) {
+  flex-wrap: wrap;
+  line-height: 1.2;
 }
 
 .footer-save-retry {

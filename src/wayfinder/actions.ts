@@ -81,6 +81,7 @@ export type WayfinderAction =
   | { type: "set-target-level"; level: number }
   | { type: "save-draft" }
   | { type: "retry-draft-save" }
+  | { type: "review-draft-conflict" }
   | { type: "apply-draft" }
   | { type: "import-existing-history" }
   | { type: "open-inventory" }
@@ -219,6 +220,7 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
     case "target-down":
     case "save-draft":
     case "retry-draft-save":
+    case "review-draft-conflict":
     case "apply-draft":
     case "import-existing-history":
     case "open-inventory":

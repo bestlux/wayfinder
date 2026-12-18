@@ -95,6 +95,7 @@ import {
   toggleVoluntaryEnabled,
   toggleVoluntaryLegacy,
 } from "./application/draft-adjustment-service.js";
+import { describeDraftConflict, reviewDraftConflict } from "./application/draft-conflict-service.js";
 import {
   type ApplyDraftLifecycleResult,
   applyDraftLifecycle,
@@ -338,6 +339,7 @@ interface EquipmentResultMeasurements {
   lastScrollTopPx: number;
 }
 type WayfinderRenderOptions = Record<string, unknown> & {
+  wayfinderReloadedDraft?: boolean;
   parts?: string[];
   wayfinderPickerRequest?: PickerSearchRequest;
   wayfinderPickerSourceRevision?: number;
@@ -780,7 +782,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     let foundation = await resolveFoundation();
     let { plan } = foundation;
     this.#cachedRenderPlan = plan;
-    if (!this.#semanticCommands.busy && !hasApplyRecoveryState(draft)) {
+    // Showing a conflict or reloading an explicitly reviewed draft must never trigger a save.
+    const canReconcile = () =>
+      !options.wayfinderReloadedDraft &&
+      !this.#draftPersistence.conflicted &&
+      !this.#semanticCommands.busy &&
+      this.#draft === draft;
+    if (canReconcile() && !hasApplyRecoveryState(draft)) {
       const orphanedSpellChoices = this.#selectionInvalidationService(draft).invalidateOrphanedSpellChoicesForSteps(
         plan.steps
       );
@@ -792,7 +800,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#cachedRenderPlan = plan;
       }
     }
-    if (!this.#semanticCommands.busy && (await this.#synchronizeNativeClassGrantAuthority(plan.steps))) {
+    if (canReconcile() && (await this.#synchronizeNativeClassGrantAuthority(plan.steps))) {
       this.#draftDidChange();
       foundation = await resolveFoundation();
       plan = foundation.plan;
@@ -1228,8 +1236,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       } catch (error) {
         this.#draftPersistence.resume();
         this.#semanticCommands.releaseBarrier();
-        const saveView = buildDraftSaveView(this.#draftPersistence.state);
-        this.#statusNote = saveView.message ?? "Wayfinder could not save the latest draft, so the window stayed open.";
+        this.#statusNote = draftSaveErrorMessage(this.#draftPersistence.state);
         this.#patchDraftSaveStatus(this.#draftPersistence.state);
         ui.notifications.error(this.#statusNote);
         console.error("PF2E Wayfinder failed to save before close", error);
@@ -1330,6 +1337,45 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       });
       if (queued !== null) {
         await showPendingAction(target, queued);
+      }
+      return;
+    }
+
+    if (action.type === "review-draft-conflict") {
+      const review = this.#semanticCommands.runBarrier(() =>
+        reviewDraftConflict({
+          actor: this.actor,
+          persistence: this.#draftPersistence,
+          localDraft: () => this.#requireDraft(),
+          currentLevel: () => inspectActor(this.actor).level,
+          confirm: confirmDraftReload,
+          adopt: (saved, level) => {
+            this.#adoptPersistedDraft(saved, level);
+            this.#statusNote = game.i18n.localize(
+              saved ? "wayfinder-pf2e.App.DraftConflictLoaded" : "wayfinder-pf2e.App.DraftConflictCleared"
+            );
+          },
+        })
+      );
+      if (review === null) return;
+      try {
+        if (await review) {
+          this.render({ wayfinderReloadedDraft: true });
+          return;
+        }
+      } catch (error) {
+        if (error instanceof WayfinderDraftWriteConflictError) {
+          ui.notifications.warn(game.i18n.localize("wayfinder-pf2e.App.DraftConflictChanged"));
+        } else if (error instanceof WayfinderActorAuthorityError) {
+          ui.notifications.warn(game.i18n.localize("wayfinder-pf2e.Notifications.OwnerOnly"));
+        } else {
+          console.error("PF2E Wayfinder could not review the conflicting draft", error);
+          ui.notifications.error(game.i18n.localize("wayfinder-pf2e.App.DraftConflict"));
+        }
+      }
+      const root = this.element;
+      if (root instanceof HTMLElement) {
+        root.querySelector<HTMLButtonElement>("[data-wayfinder-action='review-draft-conflict']")?.focus();
       }
       return;
     }
@@ -1684,6 +1730,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         break;
       case "save-draft":
       case "retry-draft-save":
+      case "review-draft-conflict":
       case "apply-draft":
       case "import-existing-history":
       case "open-feedback":
@@ -3207,6 +3254,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if (
       !result.changed ||
       !result.acquisition ||
+      this.#draftPersistence.conflicted ||
       this.#requireDraft() !== draft ||
       draft.acquisition !== acquisition ||
       draftFingerprint(draft) !== fingerprint
@@ -3367,10 +3415,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       ui.notifications.info(game.i18n.localize("wayfinder-pf2e.Notifications.SavedDraft"));
     } catch (error) {
       console.error("PF2E Wayfinder failed to save draft", error);
-      ui.notifications.error(
-        buildDraftSaveView(this.#draftPersistence.state).message ??
-          "Wayfinder could not save this draft. Review the save status."
-      );
+      ui.notifications.error(draftSaveErrorMessage(this.#draftPersistence.state));
     }
     this.render(false);
   }
@@ -3386,9 +3431,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       ui.notifications.info(game.i18n.localize("wayfinder-pf2e.Notifications.SavedDraft"));
     } catch (error) {
       console.error("PF2E Wayfinder failed to retry draft save", error);
-      ui.notifications.error(
-        buildDraftSaveView(this.#draftPersistence.state).message ?? "Wayfinder still could not save this draft."
-      );
+      ui.notifications.error(draftSaveErrorMessage(this.#draftPersistence.state));
     }
     this.render(false);
   }
@@ -3407,6 +3450,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   }
 
   #allowDraftMutation(): boolean {
+    if (this.#draftPersistence.conflicted) {
+      ui.notifications.warn(game.i18n.localize("wayfinder-pf2e.App.DraftConflict"));
+      return false;
+    }
     if (this.#reconcileLiveRecoveryDraft() === "conflict") {
       this.render(false);
       return false;
@@ -3424,6 +3471,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #reconcileLiveRecoveryDraft(
     defaultTargetLevel = inspectActor(this.actor).level
   ): "none" | "acknowledge" | "adopt" | "conflict" {
+    if (this.#draftPersistence.conflicted) return "conflict";
     const liveDraft = normalizeDraft(this.actor.getFlag(MODULE_ID, "draft"), defaultTargetLevel);
     if (!hasApplyRecoveryState(liveDraft) || JSON.stringify(liveDraft) === JSON.stringify(this.#draft)) {
       return "none";
@@ -3445,6 +3493,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#draftPersistence.reset(liveDraft);
       return decision;
     }
+    if (this.#draftPersistence.state.phase === "error") this.#checkExternalConflict(liveDraft);
     this.#setStartingEquipmentFailure(localizeAcquisition("wayfinder-pf2e.StartingEquipment.Apply.RecoveryConflict"));
     return "conflict";
   }
@@ -3461,6 +3510,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   async #refreshPersistedDraft(): Promise<void> {
     let deferredOnce = false;
     while (true) {
+      if (this.#draftPersistence.conflicted) return;
       const currentLevel = inspectActor(this.actor).level;
       const liveDraft = readPersistedDraftSnapshot(this.actor, currentLevel);
       const decision = decideExternalDraftRefresh({
@@ -3482,33 +3532,45 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return;
       }
       if (decision === "conflict" || decision === "defer") {
-        this.#statusNote =
-          "This actor's draft changed in another client while local work was pending. Reopen Wayfinder before saving over it.";
-        ui.notifications.warn("Wayfinder detected a newer draft in another client and kept your local work unsaved.");
-        this.render(false);
+        if (this.#draftPersistence.state.phase !== "saving") this.#checkExternalConflict(liveDraft);
         return;
       }
 
-      const nextDraft = liveDraft ?? createEmptyDraft(currentLevel);
-      this.#draft = nextDraft;
-      this.#draftWriteGuard.acceptCurrent(liveDraft);
-      this.#draftPersistence.reset(nextDraft);
-      this.#activeStepId = null;
-      this.#searchByStepId.clear();
-      this.#pickerFiltersByStepId.clear();
-      this.#pickerTraitSearch.clear();
-      this.#openPickerFilterMenu = null;
-      this.#previewValueByStepId.clear();
-      this.#recentlyInvalidatedStepIds.clear();
+      this.#adoptPersistedDraft(liveDraft, currentLevel);
       this.#statusNote = "Draft refreshed from another client.";
       this.render(false);
       return;
     }
   }
 
+  #checkExternalConflict(liveDraft: DraftState | null): void {
+    try {
+      this.#draftWriteGuard.assertCurrent(liveDraft);
+    } catch (error) {
+      if (!(error instanceof WayfinderDraftWriteConflictError)) throw error;
+      this.#draftPersistence.reportConflict(error);
+    }
+  }
+
+  #adoptPersistedDraft(liveDraft: DraftState | null, currentLevel: number): void {
+    this.#draft = liveDraft ?? createEmptyDraft(currentLevel);
+    this.#draftWriteGuard.acceptCurrent(liveDraft);
+    this.#draftPersistence.reset(this.#draft);
+    actorRenderFoundationCache.invalidate(this.actor);
+    this.#cachedRenderPlan = null;
+    this.#activeStepId = null;
+    this.#searchByStepId.clear();
+    this.#pickerFiltersByStepId.clear();
+    this.#pickerTraitSearch.clear();
+    this.#openPickerFilterMenu = null;
+    this.#previewValueByStepId.clear();
+    this.#recentlyInvalidatedStepIds.clear();
+    this.#statusErrorMessage = null;
+  }
+
   #onDraftSaveStateChange(state: DraftSaveState): void {
     if (state.phase === "error" && this.#lastDraftSavePhase !== "error") {
-      ui.notifications.error(buildDraftSaveView(state).message ?? "Wayfinder could not autosave the latest draft.");
+      ui.notifications.error(draftSaveErrorMessage(state));
     }
     this.#lastDraftSavePhase = state.phase;
     this.#patchDraftSaveStatus(state);
@@ -3541,12 +3603,27 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             ? "fa-solid fa-circle-check"
             : "fa-solid fa-triangle-exclamation";
       }
-      const retry = status.querySelector<HTMLButtonElement>("[data-wayfinder-action='retry-draft-save']");
+      const retry = status.querySelector<HTMLButtonElement>(".footer-save-retry");
       if (retry) {
-        retry.hidden = !view.retryable;
+        retry.hidden = !view.retryable && !view.conflict;
+        const action = view.conflict ? "review-draft-conflict" : "retry-draft-save";
+        if (retry.dataset.wayfinderAction !== action) {
+          retry.dataset.wayfinderAction = action;
+          retry.textContent = game.i18n.localize(
+            view.conflict ? "wayfinder-pf2e.App.DraftConflictReview" : "wayfinder-pf2e.App.DraftSaveRetry"
+          );
+        }
       }
     }
 
+    const footer = status?.parentElement;
+    if (footer) {
+      for (const button of footer.querySelectorAll<HTMLButtonElement>(
+        "[data-wayfinder-action='clear-draft'], [data-wayfinder-action='save-draft']"
+      )) {
+        button.disabled = view.conflict || this.#semanticCommands.barrierActive;
+      }
+    }
     const apply = root.querySelector<HTMLButtonElement>("[data-wayfinder-action='apply-draft']");
     if (apply) {
       apply.disabled =
@@ -3555,6 +3632,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   }
 
   async #applyDraft(): Promise<boolean> {
+    if (this.#draftPersistence.conflicted) return false;
     this.#statusNote = null;
     this.#statusErrorMessage = null;
     if (this.#reconcileLiveRecoveryDraft() === "conflict") {
@@ -3818,12 +3896,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
       }
       if (draftWriteConflict) {
-        const currentSnapshot = inspectActor(this.actor);
-        const currentDraft = readPersistedDraftSnapshot(this.actor, currentSnapshot.level);
-        this.#draftWriteGuard.acceptCurrent(currentDraft);
-        this.#draft = currentDraft ? cloneData(currentDraft) : createEmptyDraft(currentSnapshot.level);
-        this.#setStartingEquipmentFailure(draftWriteConflict.message);
-        ui.notifications.warn(draftWriteConflict.message);
+        this.#draftPersistence.reportConflict(draftWriteConflict);
+        this.#setStartingEquipmentFailure(game.i18n.localize("wayfinder-pf2e.App.DraftConflict"));
         this.render(false);
         return false;
       }
@@ -4347,25 +4421,37 @@ async function confirmWayfinderApply(message: string): Promise<boolean> {
   const foundryApi = foundry as unknown as FoundryDialogApiLike;
   const dialog = foundryApi.applications?.api?.DialogV2;
   if (dialog) {
-    const escapeHTML = foundryApi.utils?.escapeHTML ?? fallbackEscapeHtml;
-    const focusHandoff = createWayfinderApplyConfirmationFocusHandoff();
-    try {
-      const result = await dialog.confirm({
-        window: { title: "wayfinder-pf2e.App.ApplyConfirmTitle" },
-        content: `<div data-wayfinder-apply-confirmation="${focusHandoff.marker}"><p style="white-space: pre-line">${escapeHTML(message)}</p></div>`,
-        modal: true,
-        render: (_event, renderedDialog) => focusHandoff.onRender(renderedDialog),
-        yes: { label: "wayfinder-pf2e.App.ApplyConfirmYes", icon: "fa-solid fa-check" },
-        no: { label: "wayfinder-pf2e.App.ApplyConfirmNo", icon: "fa-solid fa-xmark", default: true },
-      });
-      await focusHandoff.waitForClose();
-      return result === true;
-    } finally {
-      focusHandoff.cancel();
-    }
+    return confirmDraftDecision(dialog, message, "wayfinder-pf2e.App.ApplyConfirmTitle", {
+      label: "wayfinder-pf2e.App.ApplyConfirmYes",
+      icon: "fa-solid fa-check",
+    });
   }
 
   return typeof globalThis.confirm === "function" ? globalThis.confirm(message) : true;
+}
+
+async function confirmDraftDecision(
+  dialog: DialogV2Like,
+  message: string,
+  title: string,
+  yes: { label: string; icon: string }
+): Promise<boolean> {
+  const escapeHTML = (foundry as unknown as FoundryDialogApiLike).utils?.escapeHTML ?? fallbackEscapeHtml;
+  const focusHandoff = createWayfinderApplyConfirmationFocusHandoff();
+  try {
+    const result = await dialog.confirm({
+      window: { title },
+      content: `<div data-wayfinder-apply-confirmation="${focusHandoff.marker}"><p style="white-space: pre-line">${escapeHTML(message)}</p></div>`,
+      modal: true,
+      render: (_event, renderedDialog) => focusHandoff.onRender(renderedDialog),
+      yes,
+      no: { label: "wayfinder-pf2e.App.ApplyConfirmNo", icon: "fa-solid fa-xmark", default: true },
+    });
+    await focusHandoff.waitForClose();
+    return result === true;
+  } finally {
+    focusHandoff.cancel();
+  }
 }
 
 interface SpellRarityAttestationInput {
@@ -4446,6 +4532,22 @@ async function confirmTargetLevelChange({
       no: { label: "wayfinder-pf2e.App.ApplyConfirmNo", icon: "fa-solid fa-xmark", default: true },
     })) === true
   );
+}
+
+function draftSaveErrorMessage(state: DraftSaveState): string {
+  const view = buildDraftSaveView(state);
+  return view.message ?? game.i18n.localize(view.conflict ? view.labelKey : "wayfinder-pf2e.App.DraftSaveFailed");
+}
+
+async function confirmDraftReload(local: DraftState, saved: DraftState | null): Promise<boolean> {
+  const foundryApi = foundry as unknown as FoundryDialogApiLike;
+  const dialog = foundryApi.applications?.api?.DialogV2;
+  if (!dialog) return false;
+  const message = describeDraftConflict(local, saved, localizeAcquisition);
+  return confirmDraftDecision(dialog, message, "wayfinder-pf2e.App.DraftConflictTitle", {
+    label: "wayfinder-pf2e.App.DraftConflictReload",
+    icon: "fa-solid fa-rotate",
+  });
 }
 
 async function confirmWayfinderClear(message: string): Promise<boolean> {

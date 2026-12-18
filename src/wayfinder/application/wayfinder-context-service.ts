@@ -94,6 +94,7 @@ export interface DraftSaveView {
   saving: boolean;
   saved: boolean;
   error: boolean;
+  conflict: boolean;
   retryable: boolean;
   labelKey: string;
   message: string | null;
@@ -209,22 +210,25 @@ export async function buildWayfinderContext(args: BuildWayfinderContextArgs): Pr
 
 export function buildDraftSaveView(state?: DraftSaveState): DraftSaveView {
   const phase = state?.phase ?? "idle";
+  const conflict = phase === "error" && state?.failureKind === "conflict";
   return {
     phase,
     visible: phase !== "idle",
     saving: phase === "saving",
     saved: phase === "saved",
     error: phase === "error",
+    conflict,
     retryable: state?.retryable ?? false,
-    labelKey:
-      phase === "saving"
+    labelKey: conflict
+      ? "wayfinder-pf2e.App.DraftConflict"
+      : phase === "saving"
         ? "wayfinder-pf2e.App.DraftSaving"
         : phase === "saved"
           ? "wayfinder-pf2e.App.DraftSavedState"
           : phase === "error"
             ? "wayfinder-pf2e.App.DraftSaveFailed"
             : "",
-    message: phase === "error" ? draftSaveFailureMessage(state) : null,
+    message: phase === "error" && !conflict ? draftSaveFailureMessage(state) : null,
     live: phase === "error" ? "assertive" : "polite",
   };
 }
@@ -232,15 +236,13 @@ export function buildDraftSaveView(state?: DraftSaveState): DraftSaveView {
 function draftSaveFailureMessage(state?: DraftSaveState): string {
   const cause = state?.message?.trim() || "Foundry did not provide a specific cause.";
   const guidance =
-    state?.failureKind === "conflict"
-      ? "Another client changed this actor's draft. Reopen Wayfinder before making more changes."
-      : state?.failureKind === "integrity"
-        ? "Foundry did not round-trip the complete draft. The last durable draft was preserved; reopen Wayfinder before continuing."
-        : state?.failureKind === "rejected"
-          ? "PF2E rejected the draft update. The last durable draft was preserved; correct the invalid choice or reopen Wayfinder."
-          : state?.failureKind === "transient"
-            ? "The latest changes remain in this window and the last durable draft is intact. Retry from the footer."
-            : "The latest changes remain in this window and the last durable draft is intact. Retry once; reopen Wayfinder if it fails again.";
+    state?.failureKind === "integrity"
+      ? "Foundry did not round-trip the complete draft. The last durable draft was preserved; reopen Wayfinder before continuing."
+      : state?.failureKind === "rejected"
+        ? "PF2E rejected the draft update. The last durable draft was preserved; correct the invalid choice or reopen Wayfinder."
+        : state?.failureKind === "transient"
+          ? "The latest changes remain in this window and the last durable draft is intact. Retry from the footer."
+          : "The latest changes remain in this window and the last durable draft is intact. Retry once; reopen Wayfinder if it fails again.";
   return `${guidance} Cause: ${cause}`;
 }
 

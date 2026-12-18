@@ -8,7 +8,7 @@ let draftWriteGuardHookRegistered = false;
 let nextDraftWriteGuardOperationId = 1;
 export class WayfinderDraftWriteConflictError extends Error {
     constructor() {
-        super("This actor's Wayfinder draft changed in another window. Reopen Wayfinder before saving over it.");
+        super("This actor's Wayfinder draft changed in another window. Review the conflict before saving.");
         this.name = "WayfinderDraftWriteConflictError";
     }
 }

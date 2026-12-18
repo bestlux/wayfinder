@@ -52,6 +52,23 @@ export class DraftPersistenceCoordinator {
     return { ...this.#state };
   }
 
+  get conflicted(): boolean {
+    return this.#state.failureKind === "conflict";
+  }
+
+  reportConflict(error: Error): void {
+    this.#assertUsable();
+    // Retain the local snapshot but invalidate any queued writes and late completions.
+    this.#invalidatePending();
+    this.#setState({
+      ...this.#state,
+      phase: "error",
+      failureKind: "conflict",
+      retryable: false,
+      message: error.message,
+    });
+  }
+
   initialize(draft: DraftState): void {
     if (this.#latestSnapshot || this.#state.revision > 0) {
       return;
@@ -93,6 +110,12 @@ export class DraftPersistenceCoordinator {
     this.#pending = pending;
     this.#latestSnapshot = pending;
     this.#lastFingerprint = fingerprint;
+    if (this.conflicted) {
+      // A command already in flight may finish after the write guard failed.
+      // Preserve that local work without starting a new save over the other client.
+      this.#setState({ ...this.#state, revision });
+      return revision;
+    }
     this.#setState(createSaveState("saving", revision, this.#state.durableRevision, null));
     this.#armTimer();
     return revision;
@@ -103,14 +126,15 @@ export class DraftPersistenceCoordinator {
     this.#assertRetryAllowed();
     this.#clearTimer();
     await this.#ensureDrain();
+    this.#assertRetryAllowed();
   }
 
   async retry(): Promise<void> {
     this.#assertUsable();
+    this.#assertRetryAllowed();
     if (!this.#pending) {
       return;
     }
-    this.#assertRetryAllowed();
 
     this.#setState(createSaveState("saving", this.#state.revision, this.#state.durableRevision, null));
     await this.flush();
@@ -249,7 +273,9 @@ export class DraftPersistenceCoordinator {
           if (!newerPending || newerPending.revision < pending.revision) {
             this.#pending = pending;
           }
-          this.#setState(createFailureState(this.#state.revision, this.#state.durableRevision, error));
+          const failure = createFailureState(this.#state.revision, this.#state.durableRevision, error);
+          if (failure.failureKind === "conflict") this.#clearTimer();
+          this.#setState(failure);
         }
         throw error;
       }

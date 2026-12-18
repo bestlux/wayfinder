@@ -97,6 +97,7 @@ export function parseWayfinderAction(element) {
         case "target-down":
         case "save-draft":
         case "retry-draft-save":
+        case "review-draft-conflict":
         case "apply-draft":
         case "import-existing-history":
         case "open-inventory":

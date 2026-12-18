@@ -59,6 +59,62 @@ describe("pack options dependency filtering", () => {
     } as any;
   });
 
+  it("skips identity catalogs for pickers whose eligibility rules do not consume them", async () => {
+    const reads = vi.fn(async () => []);
+    testGlobals.game.packs.set("pf2e.ancestries", { getIndex: reads });
+    testGlobals.game.packs.set("pf2e.heritages", { getIndex: reads });
+    const classes = vi.fn(async () => [classEntry("fighter", "Fighter")]);
+    testGlobals.game.packs.set("pf2e.classes", { getIndex: classes });
+    setPack("pf2e.feats-srd", [featEntry("strike", "Strike", "class", ["fighter"])]);
+
+    expect(await getOptionsForStep(makeStep("class-feat", { itemType: "feat" }))).toHaveLength(1);
+    expect(classes).not.toHaveBeenCalled();
+    expect(await getOptionsForStep(makeStep("class", { itemType: "class" }))).toHaveLength(1);
+    expect(classes).toHaveBeenCalledOnce();
+    expect(reads).not.toHaveBeenCalled();
+    setPack("pf2e.heritages", [heritageEntry("versatile", "Versatile", null)]);
+    expect(
+      await getOptionsForStep(makeStep("heritage", { itemType: "heritage" }), {
+        ...EMPTY_CONTEXT,
+        ancestrySlug: "human",
+      })
+    ).toHaveLength(1);
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("shares static grant reads within a list and validates just the requested option on selection", async () => {
+    const grant = { key: "GrantItem", uuid: "Compendium.test.grants.Item.shared" };
+    const getDocument = vi.fn(async () => ({
+      name: "Shared Gift",
+      system: { rules: [{ key: "ChoiceSet", flag: "gift" }] },
+    }));
+    testGlobals.game.packs.set("test.grants", { getDocument });
+    setPack("pf2e.feats-srd", [
+      featEntry("first", "First", "class", ["fighter"], true, { rules: [grant] }),
+      featEntry("second", "Second", "class", ["fighter"], true, {
+        rules: [{ ...grant, preselectChoices: { gift: "fixed" } }],
+      }),
+      featEntry("plain", "Plain", "class", ["fighter"]),
+      featEntry("wrong-class", "Wrong class", "class", ["cleric"]),
+    ]);
+    const step = makeStep("class-feat", { itemType: "feat" });
+    const context = { ...EMPTY_CONTEXT, classSlug: "fighter" };
+    const options = await getOptionsForStep(step, context);
+    expect(options.map(({ name, disclosure }) => [name, disclosure])).toEqual([
+      ["First", "PF2E will ask you to choose a gift when this is applied."],
+      ["Plain", null],
+      ["Second", null],
+    ]);
+    expect(getDocument).toHaveBeenCalledOnce();
+    expect(await resolveSelection("pf2e.feats-srd:plain", step, context)).toMatchObject({ documentId: "plain" });
+    expect(await resolveSelection("pf2e.feats-srd:wrong-class", step, context)).toBeNull();
+    expect(await resolveSelection("pf2e.feats-srd:plain:other", step, context)).toBeNull();
+    expect(await resolveSelection("other.pack:plain", step, context)).toBeNull();
+    expect(getDocument).toHaveBeenCalledOnce();
+    expect(await resolveSelection("pf2e.feats-srd:first", step, context)).toMatchObject({ documentId: "first" });
+    expect(getDocument).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps a saved Hedge Mage pick editable when upgraded PF2E rules require an unsupported choice", async () => {
     const packId = "pf2e.feats-srd";
     const hedgeMage = featEntry("hedge-mage-dedication", "Hedge Mage Dedication", "class", ["archetype", "dedication"]);

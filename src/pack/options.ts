@@ -57,14 +57,24 @@ export async function getOptionQueryForStep(
     return { options: [], suppressedOptions: [] };
   }
 
-  const packIds = resolvePackIds(step.slotKind, step.filters);
-  const traitCatalog = await getTraitCatalog(step.slotKind);
-  const packageAncestries = step.slotKind === "heritage" ? await getPackageAncestryCatalog() : new Map();
+  const enabledPacks = resolvePackIds(step.slotKind, step.filters);
+  const packIds = candidate ? enabledPacks.filter((id) => candidate.packId === id) : enabledPacks;
+  if (packIds.length === 0) return { options: [], suppressedOptions: [] };
+
+  const needsAncestryTraits =
+    step.slotKind === "ancestry-feat" ||
+    (step.slotKind === "campaign-feat" &&
+      (!Array.isArray(step.filters.featTypes) || step.filters.featTypes.includes("ancestry")));
+  const traitCatalog = needsAncestryTraits ? await getTraitCatalog(step.slotKind) : new Set<string>();
+  const needsHeritageInference =
+    step.slotKind === "heritage" &&
+    context.ancestrySlug &&
+    packIds.some((packId) => !OFFICIAL_PACKS.heritage.some((official) => official === packId));
+  const packageAncestries = needsHeritageInference ? await getPackageAncestryCatalog() : new Map();
   const results: Array<{ entry: PackIndexEntry; option: OptionRecord }> = [];
   const suppressedOptions: SuppressedPickerOption[] = [];
 
   for (const packId of packIds) {
-    if (candidate && candidate.packId !== packId) continue;
     const pack = getGamePack(packId);
     if (!pack) {
       continue;
@@ -140,10 +150,11 @@ export async function getOptionQueryForStep(
     }
   }
 
+  const grants = disclosureSources(context);
   const enriched = await Promise.all(
     results.map(async ({ entry, option }) => ({
       ...option,
-      disclosure: await resolveOptionDisclosure(entry, option, context, step),
+      disclosure: await resolveOptionDisclosure(entry, option, context, step, grants),
     }))
   );
   return {
@@ -174,13 +185,30 @@ function thaumaturgeImplementSuppressionReason(
     : "unreviewed-implement";
 }
 
+// Share reads only within this query. Each parent still classifies its own
+// grants, and the next query (including Apply) gets a fresh document lookup.
+function disclosureSources(context: OptionContext) {
+  const documents = new Map<string, ReturnType<typeof fetchSelectionDocument>>();
+  return {
+    activeRollOptions: new Set(context.rollOptions ?? []),
+    fetchSelectionDocument: (selection: SelectionRef) => {
+      const current = documents.get(selection.uuid);
+      if (current !== undefined) return current;
+      const pending = fetchSelectionDocument(selection);
+      documents.set(selection.uuid, pending);
+      return pending;
+    },
+  };
+}
+
 async function resolveOptionDisclosure(
   entry: PackIndexEntry,
   option: OptionRecord,
   context: OptionContext,
-  step: PendingStep
+  step: PendingStep,
+  grants: ReturnType<typeof disclosureSources>
 ): Promise<string | null> {
-  const disclosures = [await resolveStaticGrantDisclosure(entry, option, context)];
+  const disclosures = [await resolveStaticGrantDisclosure(entry, option, context, grants)];
   if (step.slotKind === "class" && !OFFICIAL_PACKS.class.some((officialPackId) => officialPackId === option.packId)) {
     disclosures.push(
       "Third-party class: Wayfinder uses structured PF2E data and generic milestones, but custom spellcasting, resources, and prose-only restrictions may require manual setup and rules review."
@@ -194,7 +222,8 @@ async function resolveOptionDisclosure(
 async function resolveStaticGrantDisclosure(
   entry: PackIndexEntry,
   option: OptionRecord,
-  context: OptionContext
+  context: OptionContext,
+  grants: ReturnType<typeof disclosureSources>
 ): Promise<string | null> {
   const sourceSelection: SelectionRef = {
     slotId: "static-grant-disclosure-probe",
@@ -209,8 +238,7 @@ async function resolveStaticGrantDisclosure(
   };
   const staticGrantSources = await resolveStaticGrantChoiceSources({
     sources: [{ sourceSelection, sourceDocument: entry }],
-    fetchSelectionDocument,
-    activeRollOptions: new Set(context.rollOptions ?? []),
+    ...grants,
   });
   if (staticGrantSources.length === 0) {
     return null;
@@ -232,7 +260,12 @@ export async function resolveSelection(
   step: PendingStep,
   context: OptionContext = EMPTY_OPTION_CONTEXT
 ): Promise<SelectionRef | null> {
-  const options = await getOptionsForStep(step, context);
+  const separator = rawValue.lastIndexOf(":");
+  if (separator <= 0 || separator === rawValue.length - 1) return null;
+  const { options } = await getOptionQueryForStep(step, context, {
+    packId: rawValue.slice(0, separator),
+    documentId: rawValue.slice(separator + 1),
+  });
   const selected = options.find((option) => option.value === rawValue);
   if (!selected) {
     return null;

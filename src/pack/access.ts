@@ -109,8 +109,27 @@ type PackServiceGlobals = typeof globalThis & {
   };
 };
 
-const indexCache = new Map<string, PackIndexEntry[]>();
-const traitCatalogCache = new Map<string, Set<string>>();
+const indexCache = new Map<string, Promise<PackIndexEntry[]>>();
+const traitCatalogCache = new Map<string, Promise<Set<string>>>();
+let packSourceGeneration = 0;
+
+export function getPackSourceGeneration(): number {
+  return packSourceGeneration;
+}
+
+// Store the promise before starting the read. A late success cannot publish
+// into a cleared cache, and a late failure may only evict its own entry.
+function cachedRead<T>(cache: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  const current = cache.get(key);
+  if (current !== undefined) return current;
+
+  const pending = Promise.resolve().then(read);
+  cache.set(key, pending);
+  void pending.catch(() => {
+    if (cache.get(key) === pending) cache.delete(key);
+  });
+  return pending;
+}
 
 export async function fetchSelectionDocument(selection: SelectionRef): Promise<PackDocumentLike | null> {
   const pack = getGamePack(selection.packId);
@@ -126,22 +145,19 @@ export function clearPackServiceCache(): void {
   invalidatePackSourceCaches();
 }
 
-/**
- * Invalidates every cache derived from the currently enabled compendium sources.
- *
- * Settings and Foundry document hooks can call this before rerendering pickers so
- * newly enabled or edited packs cannot reuse stale indexes or identity catalogs.
- */
-export function invalidatePackSourceCaches(): void {
-  indexCache.clear();
+/** Refresh the edited pack, or all indexes when the source settings change. */
+export function invalidatePackSourceCaches(packId?: string): void {
+  packSourceGeneration += 1;
+  if (packId) indexCache.delete(packId);
+  else indexCache.clear();
   traitCatalogCache.clear();
 }
 
-export async function getPackIndex(pack: GamePackLike, packId: string): Promise<PackIndexEntry[]> {
-  if (indexCache.has(packId)) {
-    return indexCache.get(packId) ?? [];
-  }
+export function getPackIndex(pack: GamePackLike, packId: string): Promise<PackIndexEntry[]> {
+  return cachedRead(indexCache, packId, () => readPackIndex(pack));
+}
 
+async function readPackIndex(pack: GamePackLike): Promise<PackIndexEntry[]> {
   const index = await pack.getIndex({
     fields: [
       "folder",
@@ -171,9 +187,7 @@ export async function getPackIndex(pack: GamePackLike, packId: string): Promise<
     ],
   });
 
-  const contents = Array.from(index ?? []);
-  indexCache.set(packId, contents);
-  return contents;
+  return Array.from(index ?? []);
 }
 
 export function resolvePackFamilyId(packId: string, folderValue: unknown): string | null {
@@ -223,12 +237,8 @@ function normalizeFolderName(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-export function getCachedTraitCatalog(cacheKey: string): Set<string> | undefined {
-  return traitCatalogCache.get(cacheKey);
-}
-
-export function cacheTraitCatalog(cacheKey: string, traits: Set<string>): void {
-  traitCatalogCache.set(cacheKey, traits);
+export function getCachedTraitCatalog(cacheKey: string, read: () => Promise<Set<string>>): Promise<Set<string>> {
+  return cachedRead(traitCatalogCache, cacheKey, read);
 }
 
 export function getGamePack(packId: string): GamePackLike | null {

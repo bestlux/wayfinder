@@ -10,7 +10,7 @@ import { getEffectiveBuildState, getEffectiveSingletonDocument, listActorItems }
 import { MODULE_ID, MODULE_TITLE, STATE_FLAG } from "../constants.js";
 import { createEmptyDraft, normalizeDraft, normalizeState } from "../draft-service.js";
 import { FeedbackSupportApp } from "../feedback-support-app.js";
-import { fetchSelectionDocument } from "../pack/access.js";
+import { fetchSelectionDocument, getPackSourceGeneration } from "../pack/access.js";
 import { getOptionQueryForStep, getOptionsForStep, resolveSelection } from "../pack/options.js";
 import { getPickerInfoState } from "../pack/picker-state.js";
 import { assertCanUseWayfinder, canUseWayfinder, WayfinderActorAuthorityError } from "../permissions.js";
@@ -66,8 +66,6 @@ import {
   actorRenderFoundationCache,
   buildActorRenderFoundationKey,
   buildActorRenderFoundationLanguageSettings,
-  getActorRenderFoundationSourceGeneration,
-  registerActorRenderFoundationSourceInvalidation,
 } from "./application/actor-render-foundation-service.js";
 import {
   assertApplyCandidateCurrent,
@@ -531,7 +529,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       uniqueId: `${MODULE_ID}-${options.actor.id}`,
     });
     this.actor = options.actor;
-    registerActorRenderFoundationSourceInvalidation(() => WayfinderApp.rerenderOpenApps());
     const initialLevel = inspectActor(this.actor).level;
     this.#draftWriteGuard = new PersistedDraftWriteGuard(readPersistedDraftSnapshot(this.actor, initialLevel));
     this.#draftPersistence = new DraftPersistenceCoordinator({
@@ -730,7 +727,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
               game.pf2e?.settings?.campaign?.languages?.unavailable
             ),
           },
-          sourceGeneration: getActorRenderFoundationSourceGeneration(),
+          sourceGeneration: getPackSourceGeneration(),
         }),
         async () => {
           const plan = await this._buildRenderPlan(snapshot, draft);

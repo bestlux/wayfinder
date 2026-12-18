@@ -37,6 +37,15 @@ interface BuildPlanDependencies {
   buildSpellChoiceSteps: (snapshot: ActorSnapshot, draft: DraftState, targetLevel: number) => Promise<PendingStep[]>;
 }
 
+export function importedHistorySuppressesEquipment(snapshot: ActorSnapshot, draft: DraftState): boolean {
+  return (
+    snapshot.hasImportedExistingCharacterHistory === true &&
+    draft.acquisition === null &&
+    !draft.acquisitionCorrupt &&
+    draft.equipmentPolicyRequests.length === 0
+  );
+}
+
 export async function buildWayfinderPlan(
   snapshot: ActorSnapshot,
   draft: DraftState,
@@ -90,13 +99,8 @@ export async function buildWayfinderPlan(
   ]);
 
   const equipmentSlotId = `starting-equipment-level-${plan.targetLevel}`;
-  const importedHistorySuppressesEquipment =
-    snapshot.hasImportedExistingCharacterHistory &&
-    draft.acquisition === null &&
-    !draft.acquisitionCorrupt &&
-    draft.equipmentPolicyRequests.length === 0;
   const targetLevelSteps =
-    !importedHistorySuppressesEquipment &&
+    !importedHistorySuppressesEquipment(snapshot, draft) &&
     !snapshot.hasValidCompletedAcquisitionManifest &&
     !snapshot.fulfilledStepIds.includes(equipmentSlotId)
       ? [...registeredSteps, createStartingEquipmentStep(plan.targetLevel)]

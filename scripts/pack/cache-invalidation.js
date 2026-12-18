@@ -8,7 +8,7 @@ export function registerPackSourceCacheInvalidation(onCompendiumChange) {
         if (!document.pack) {
             return;
         }
-        invalidatePackSourceCaches();
+        invalidatePackSourceCaches(document.pack);
         onCompendiumChange?.(document.pack);
     };
     Hooks.on("createItem", invalidateIfCompendiumDocument);

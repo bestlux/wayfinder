@@ -5,7 +5,7 @@ import { getEffectiveBuildState, getEffectiveSingletonDocument, listActorItems }
 import { MODULE_ID, MODULE_TITLE, STATE_FLAG } from "../constants.js";
 import { createEmptyDraft, normalizeDraft, normalizeState } from "../draft-service.js";
 import { FeedbackSupportApp } from "../feedback-support-app.js";
-import { fetchSelectionDocument } from "../pack/access.js";
+import { fetchSelectionDocument, getPackSourceGeneration } from "../pack/access.js";
 import { getOptionQueryForStep, getOptionsForStep, resolveSelection } from "../pack/options.js";
 import { getPickerInfoState } from "../pack/picker-state.js";
 import { assertCanUseWayfinder, canUseWayfinder, WayfinderActorAuthorityError } from "../permissions.js";
@@ -20,7 +20,7 @@ import { bindWayfinderInteractions, isDraftMutationAction, parseWayfinderAction,
 import { localizeAcquisitionMessage, } from "./application/acquisition-localization.js";
 import { acquisitionSmokeApplyFailureHandledFor, acquisitionSmokeApplyFailureRenderedFor, acquisitionSmokeCheckpointHookFor, } from "./application/acquisition-smoke-driver.js";
 import { openActorInventorySheet, } from "./application/actor-inventory-navigation-service.js";
-import { actorRenderFoundationCache, buildActorRenderFoundationKey, buildActorRenderFoundationLanguageSettings, getActorRenderFoundationSourceGeneration, registerActorRenderFoundationSourceInvalidation, } from "./application/actor-render-foundation-service.js";
+import { actorRenderFoundationCache, buildActorRenderFoundationKey, buildActorRenderFoundationLanguageSettings, } from "./application/actor-render-foundation-service.js";
 import { assertApplyCandidateCurrent, persistApplyCandidateIfCurrent, WayfinderApplyDriftError, } from "./application/apply-candidate-service.js";
 import { buildSelectionPane } from "./application/build-selection-pane-service.js";
 import { buildSkillPane, compileSkillPaneProgression } from "./application/build-skill-pane-service.js";
@@ -211,7 +211,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             uniqueId: `${MODULE_ID}-${options.actor.id}`,
         });
         this.actor = options.actor;
-        registerActorRenderFoundationSourceInvalidation(() => _a.rerenderOpenApps());
         const initialLevel = inspectActor(this.actor).level;
         this.#draftWriteGuard = new PersistedDraftWriteGuard(readPersistedDraftSnapshot(this.actor, initialLevel));
         this.#draftPersistence = new DraftPersistenceCoordinator({
@@ -379,7 +378,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 locale: String(game.i18n.lang ?? ""),
                 ...buildActorRenderFoundationLanguageSettings(CONFIG.PF2E.languages, game.pf2e?.settings?.campaign?.languages?.unavailable),
             },
-            sourceGeneration: getActorRenderFoundationSourceGeneration(),
+            sourceGeneration: getPackSourceGeneration(),
         }), async () => {
             const plan = await this._buildRenderPlan(snapshot, draft);
             const effectiveBuildState = await getEffectiveBuildState(this.actor, draft);

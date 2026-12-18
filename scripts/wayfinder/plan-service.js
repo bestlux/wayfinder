@@ -2,6 +2,12 @@ import { buildProgressionPlan, sortPendingSteps } from "../progression.js";
 import { dedupeChoiceRuleSteps } from "./domain/choice-rule-ownership.js";
 import { evaluateWayfinderStep as evaluateDomainStep, getWayfinderStepStatus as getDomainStepStatus, isWayfinderStepComplete as isDomainStepComplete, } from "./domain/step-evaluation.js";
 import { createStartingEquipmentStep, getStepModeLabel } from "./domain/step-types.js";
+export function importedHistorySuppressesEquipment(snapshot, draft) {
+    return (snapshot.hasImportedExistingCharacterHistory === true &&
+        draft.acquisition === null &&
+        !draft.acquisitionCorrupt &&
+        draft.equipmentPolicyRequests.length === 0);
+}
 export async function buildWayfinderPlan(snapshot, draft, deps) {
     const plan = buildProgressionPlan(snapshot, draft.targetLevel);
     const [classFeatSteps, classSkillFeatSteps, trainingSteps, grantChoiceSteps, flagChoiceSteps, singletonChoiceSteps, languageChoiceSteps, classArchetypeSteps, branchSteps, grantedItemSteps, classChoiceSteps, spellChoiceSteps,] = await Promise.all([
@@ -35,11 +41,7 @@ export async function buildWayfinderPlan(snapshot, draft, deps) {
         ...spellChoiceSteps,
     ]);
     const equipmentSlotId = `starting-equipment-level-${plan.targetLevel}`;
-    const importedHistorySuppressesEquipment = snapshot.hasImportedExistingCharacterHistory &&
-        draft.acquisition === null &&
-        !draft.acquisitionCorrupt &&
-        draft.equipmentPolicyRequests.length === 0;
-    const targetLevelSteps = !importedHistorySuppressesEquipment &&
+    const targetLevelSteps = !importedHistorySuppressesEquipment(snapshot, draft) &&
         !snapshot.hasValidCompletedAcquisitionManifest &&
         !snapshot.fulfilledStepIds.includes(equipmentSlotId)
         ? [...registeredSteps, createStartingEquipmentStep(plan.targetLevel)]

@@ -1,6 +1,24 @@
 import { resolveUuid } from "../shared/foundry-compat.js";
 const indexCache = new Map();
 const traitCatalogCache = new Map();
+let packSourceGeneration = 0;
+export function getPackSourceGeneration() {
+    return packSourceGeneration;
+}
+// Store the promise before starting the read. A late success cannot publish
+// into a cleared cache, and a late failure may only evict its own entry.
+function cachedRead(cache, key, read) {
+    const current = cache.get(key);
+    if (current !== undefined)
+        return current;
+    const pending = Promise.resolve().then(read);
+    cache.set(key, pending);
+    void pending.catch(() => {
+        if (cache.get(key) === pending)
+            cache.delete(key);
+    });
+    return pending;
+}
 export async function fetchSelectionDocument(selection) {
     const pack = getGamePack(selection.packId);
     const document = pack ? await pack.getDocument(selection.documentId) : null;
@@ -12,20 +30,19 @@ export async function fetchSelectionDocument(selection) {
 export function clearPackServiceCache() {
     invalidatePackSourceCaches();
 }
-/**
- * Invalidates every cache derived from the currently enabled compendium sources.
- *
- * Settings and Foundry document hooks can call this before rerendering pickers so
- * newly enabled or edited packs cannot reuse stale indexes or identity catalogs.
- */
-export function invalidatePackSourceCaches() {
-    indexCache.clear();
+/** Refresh the edited pack, or all indexes when the source settings change. */
+export function invalidatePackSourceCaches(packId) {
+    packSourceGeneration += 1;
+    if (packId)
+        indexCache.delete(packId);
+    else
+        indexCache.clear();
     traitCatalogCache.clear();
 }
-export async function getPackIndex(pack, packId) {
-    if (indexCache.has(packId)) {
-        return indexCache.get(packId) ?? [];
-    }
+export function getPackIndex(pack, packId) {
+    return cachedRead(indexCache, packId, () => readPackIndex(pack));
+}
+async function readPackIndex(pack) {
     const index = await pack.getIndex({
         fields: [
             "folder",
@@ -54,9 +71,7 @@ export async function getPackIndex(pack, packId) {
             "system.skillIncreaseLevels",
         ],
     });
-    const contents = Array.from(index ?? []);
-    indexCache.set(packId, contents);
-    return contents;
+    return Array.from(index ?? []);
 }
 export function resolvePackFamilyId(packId, folderValue) {
     const pack = getGamePack(packId);
@@ -96,11 +111,8 @@ function packFolderId(folder) {
 function normalizeFolderName(value) {
     return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
-export function getCachedTraitCatalog(cacheKey) {
-    return traitCatalogCache.get(cacheKey);
-}
-export function cacheTraitCatalog(cacheKey, traits) {
-    traitCatalogCache.set(cacheKey, traits);
+export function getCachedTraitCatalog(cacheKey, read) {
+    return cachedRead(traitCatalogCache, cacheKey, read);
 }
 export function getGamePack(packId) {
     return globalThis.game?.packs?.get(packId) ?? null;

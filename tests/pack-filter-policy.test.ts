@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invalidatePackSourceCaches, type PackIndexEntry } from "../src/pack/access";
 import { getTraitCatalog, matchesFilters } from "../src/pack/filter-policy";
 import type { ChoicePredicate, OptionContext, PendingStep } from "../src/types";
@@ -126,6 +126,39 @@ describe("pack filter policy hardening", () => {
     const refreshed = await getTraitCatalog("ancestry-feat");
     expect(refreshed).toContain("cloudborn");
     expect(refreshed).not.toContain("star-eye");
+  });
+
+  it("shares identity work and does not publish a stale catalog after invalidation", async () => {
+    let finish!: (entries: PackIndexEntry[]) => void;
+    const delayed = new Promise<PackIndexEntry[]>((resolve) => {
+      finish = resolve;
+    });
+    const getIndex = vi
+      .fn<() => Promise<PackIndexEntry[]>>()
+      .mockReturnValueOnce(delayed)
+      .mockResolvedValue([identityEntry("cloudborn", "Cloudborn", "ancestry")]);
+    testGlobals.game.packs.set("synthetic-content.people", { getIndex });
+    const stale = getTraitCatalog("ancestry-feat");
+    await vi.waitFor(() => expect(getIndex).toHaveBeenCalledOnce());
+    invalidatePackSourceCaches();
+    const [first, second] = await Promise.all([getTraitCatalog("ancestry-feat"), getTraitCatalog("campaign-feat")]);
+    finish([identityEntry("star-eye", "Star Eye", "ancestry")]);
+    await stale;
+    const current = await getTraitCatalog("ancestry-feat");
+    expect(current).toContain("cloudborn");
+    expect(current).not.toContain("star-eye");
+    expect(first).toBe(second);
+    expect(current).toBe(first);
+    expect(getIndex).toHaveBeenCalledTimes(2);
+  });
+
+  it("rebuilds the catalog after its index read fails", async () => {
+    const getIndex = vi.fn(async () => [identityEntry("cloudborn", "Cloudborn", "ancestry")]);
+    getIndex.mockRejectedValueOnce(new Error("offline"));
+    testGlobals.game.packs.set("synthetic-content.people", { getIndex });
+    await expect(getTraitCatalog("ancestry-feat")).rejects.toThrow("offline");
+    expect(await getTraitCatalog("ancestry-feat")).toContain("cloudborn");
+    expect(getIndex).toHaveBeenCalledTimes(2);
   });
 
   it.each([

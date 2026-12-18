@@ -15,7 +15,7 @@ export function registerPackSourceCacheInvalidation(onCompendiumChange?: (packId
       return;
     }
 
-    invalidatePackSourceCaches();
+    invalidatePackSourceCaches(document.pack);
     onCompendiumChange?.(document.pack);
   };
 

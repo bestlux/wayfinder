@@ -4,14 +4,7 @@ import { toCompendiumItemUuid } from "../shared/compendium.js";
 import { expandCompendiumAllowlist, mergePackIds, parseCompendiumAllowlist } from "../source-filter.js";
 import type { OptionContext, PendingStep, StepFilters } from "../types.js";
 import { isSpellRarityWithinCeiling, spellChoiceRarityCeiling } from "../wayfinder/spell-choice/rarity-access.js";
-import {
-  cacheTraitCatalog,
-  getCachedTraitCatalog,
-  getGamePack,
-  getGamePackIds,
-  getPackIndex,
-  type PackIndexEntry,
-} from "./access.js";
+import { getCachedTraitCatalog, getGamePack, getGamePackIds, getPackIndex, type PackIndexEntry } from "./access.js";
 import { classifyArchetypeLegality } from "./archetype-legality.js";
 import { hasUnsupportedEmbeddedChoiceSet } from "./embedded-choice-policy.js";
 import {
@@ -317,33 +310,19 @@ export async function getTraitCatalog(slotKind: PendingStep["slotKind"]): Promis
       ? resolvePackIds("class")
       : mergePackIds(resolvePackIds("ancestry"), resolvePackIds("heritage"));
   const cacheKey = identityCatalogCacheKey(catalogKind, configuredTraits, packIds);
-  const cached = getCachedTraitCatalog(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  return getCachedTraitCatalog(cacheKey, async () => {
+    for (const packId of packIds) {
+      const pack = getGamePack(packId);
+      if (!pack) continue;
 
-  const traits = new Set(configuredTraits);
-  for (const packId of packIds) {
-    const pack = getGamePack(packId);
-    if (!pack) {
-      continue;
-    }
-
-    const index = await getPackIndex(pack, packId);
-    for (const entry of index) {
-      if (!isRootIdentityDocument(entry, catalogKind)) {
-        continue;
-      }
-
-      const slug = extractEntrySlug(entry);
-      if (slug) {
-        traits.add(slug);
+      for (const entry of await getPackIndex(pack, packId)) {
+        if (!isRootIdentityDocument(entry, catalogKind)) continue;
+        const slug = extractEntrySlug(entry);
+        if (slug) configuredTraits.add(slug);
       }
     }
-  }
-
-  cacheTraitCatalog(cacheKey, traits);
-  return traits;
+    return configuredTraits;
+  });
 }
 
 function identityCatalogCacheKey(

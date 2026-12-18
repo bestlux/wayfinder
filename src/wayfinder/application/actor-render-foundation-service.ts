@@ -3,6 +3,8 @@ import { MODULE_ID } from "../../constants.js";
 import type { ActorSnapshot, DraftState, ProgressionPlan } from "../../types.js";
 import type { SkillProgression } from "../domain/skill-progression.js";
 import type { WayfinderStepEvaluation } from "../domain/step-evaluation.js";
+import { importedHistorySuppressesEquipment } from "../plan-service.js";
+import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
 
 export const ACTOR_RENDER_FOUNDATION_SCHEMA = "wayfinder-actor-render-foundation-v1";
 
@@ -75,40 +77,14 @@ export class ActorRenderFoundationCache<Value> {
 
 export const actorRenderFoundationCache = new ActorRenderFoundationCache<ActorRenderFoundation>();
 
-let buildSourceGeneration = 0;
-let sourceHooksRegistered = false;
-let onBuildSourceChange: (() => void) | null = null;
-
-export function registerActorRenderFoundationSourceInvalidation(onChange: () => void): void {
-  onBuildSourceChange = onChange;
-  registerBuildSourceHooks();
-}
-
-export function getActorRenderFoundationSourceGeneration(): number {
-  registerBuildSourceHooks();
-  return buildSourceGeneration;
-}
-
-export function noteActorRenderFoundationSourceChange(document: unknown): boolean {
-  if (!isRecord(document) || !nonEmpty(document.pack)) {
-    return false;
-  }
-  buildSourceGeneration += 1;
-  return true;
-}
-
-export function handleActorRenderFoundationSourceChange(document: unknown): boolean {
-  const changed = noteActorRenderFoundationSourceChange(document);
-  if (changed) onBuildSourceChange?.();
-  return changed;
-}
-
 export function buildActorRenderFoundationKey(input: ActorRenderFoundationKeyInput): string {
   return stableJson({
     schema: input.planSchema ?? ACTOR_RENDER_FOUNDATION_SCHEMA,
     targetLevel: input.draft.targetLevel,
     actor: actorBuildMaterial(input.actor, input.snapshot),
     draft: buildRelevantDraft(input.draft),
+    suppressEquipment: importedHistorySuppressesEquipment(input.snapshot, input.draft),
+    recovering: hasApplyRecoveryState(input.draft),
     invalidatedStepIds: [...input.recentlyInvalidatedStepIds].sort(),
     settings: input.settings,
     sourceGeneration: input.sourceGeneration,
@@ -131,20 +107,6 @@ export function buildActorRenderFoundationLanguageSettings(
       new Set(unavailable.filter((entry): entry is string => typeof entry === "string"))
     ).sort(),
   };
-}
-
-function registerBuildSourceHooks(): void {
-  if (sourceHooksRegistered) return;
-  const hooks = (globalThis as { Hooks?: { on?: (event: string, callback: (document: unknown) => void) => void } })
-    .Hooks;
-  if (typeof hooks?.on !== "function") return;
-  const note = (document: unknown): void => {
-    handleActorRenderFoundationSourceChange(document);
-  };
-  hooks.on("createItem", note);
-  hooks.on("updateItem", note);
-  hooks.on("deleteItem", note);
-  sourceHooksRegistered = true;
 }
 
 function actorBuildMaterial(actor: object, snapshot: ActorSnapshot): unknown {
@@ -228,8 +190,4 @@ function stableValue(value: unknown, ancestors: WeakSet<object>): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmpty(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
 }

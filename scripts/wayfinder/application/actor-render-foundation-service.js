@@ -1,4 +1,6 @@
 import { MODULE_ID } from "../../constants.js";
+import { importedHistorySuppressesEquipment } from "../plan-service.js";
+import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
 export const ACTOR_RENDER_FOUNDATION_SCHEMA = "wayfinder-actor-render-foundation-v1";
 export class ActorRenderFoundationCache {
     #entries = new WeakMap();
@@ -34,36 +36,14 @@ export class ActorRenderFoundationCache {
     }
 }
 export const actorRenderFoundationCache = new ActorRenderFoundationCache();
-let buildSourceGeneration = 0;
-let sourceHooksRegistered = false;
-let onBuildSourceChange = null;
-export function registerActorRenderFoundationSourceInvalidation(onChange) {
-    onBuildSourceChange = onChange;
-    registerBuildSourceHooks();
-}
-export function getActorRenderFoundationSourceGeneration() {
-    registerBuildSourceHooks();
-    return buildSourceGeneration;
-}
-export function noteActorRenderFoundationSourceChange(document) {
-    if (!isRecord(document) || !nonEmpty(document.pack)) {
-        return false;
-    }
-    buildSourceGeneration += 1;
-    return true;
-}
-export function handleActorRenderFoundationSourceChange(document) {
-    const changed = noteActorRenderFoundationSourceChange(document);
-    if (changed)
-        onBuildSourceChange?.();
-    return changed;
-}
 export function buildActorRenderFoundationKey(input) {
     return stableJson({
         schema: input.planSchema ?? ACTOR_RENDER_FOUNDATION_SCHEMA,
         targetLevel: input.draft.targetLevel,
         actor: actorBuildMaterial(input.actor, input.snapshot),
         draft: buildRelevantDraft(input.draft),
+        suppressEquipment: importedHistorySuppressesEquipment(input.snapshot, input.draft),
+        recovering: hasApplyRecoveryState(input.draft),
         invalidatedStepIds: [...input.recentlyInvalidatedStepIds].sort(),
         settings: input.settings,
         sourceGeneration: input.sourceGeneration,
@@ -79,21 +59,6 @@ export function buildActorRenderFoundationLanguageSettings(languageConfiguration
         languageConfiguration: isRecord(languageConfiguration) ? { ...languageConfiguration } : null,
         unavailableCampaignLanguages: Array.from(new Set(unavailable.filter((entry) => typeof entry === "string"))).sort(),
     };
-}
-function registerBuildSourceHooks() {
-    if (sourceHooksRegistered)
-        return;
-    const hooks = globalThis
-        .Hooks;
-    if (typeof hooks?.on !== "function")
-        return;
-    const note = (document) => {
-        handleActorRenderFoundationSourceChange(document);
-    };
-    hooks.on("createItem", note);
-    hooks.on("updateItem", note);
-    hooks.on("deleteItem", note);
-    sourceHooksRegistered = true;
 }
 function actorBuildMaterial(actor, snapshot) {
     const candidate = actor;
@@ -162,8 +127,5 @@ function stableValue(value, ancestors) {
 }
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function nonEmpty(value) {
-    return typeof value === "string" && value.trim().length > 0;
 }
 //# sourceMappingURL=actor-render-foundation-service.js.map

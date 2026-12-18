@@ -2,15 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { inspectActor } from "../src/actor-inspector";
 import { MODULE_ID } from "../src/constants";
 import { createEmptyDraft } from "../src/draft-service";
+import { getPackSourceGeneration, invalidatePackSourceCaches } from "../src/pack/access";
 import type { DraftState } from "../src/types";
 import {
   ActorRenderFoundationCache,
   buildActorRenderFoundationKey,
   buildActorRenderFoundationLanguageSettings,
-  getActorRenderFoundationSourceGeneration,
-  handleActorRenderFoundationSourceChange,
-  noteActorRenderFoundationSourceChange,
-  registerActorRenderFoundationSourceInvalidation,
 } from "../src/wayfinder/application/actor-render-foundation-service";
 import { acquisitionFixture } from "./fixtures/acquisition-fixture";
 
@@ -37,6 +34,26 @@ describe("actor render foundation cache", () => {
 
     expect(build).toHaveBeenCalledOnce();
     expect(counters).toEqual({ plan: 1, effectiveBuildState: 1, nonEquipmentEvaluations: 1 });
+  });
+
+  it("separates imported history suppression and recovery without keying equipment quantity", () => {
+    const actor = actorFixture();
+    const snapshot = { ...inspectActor(actor), hasImportedExistingCharacterHistory: true };
+    const importedKey = (draft: DraftState) =>
+      buildActorRenderFoundationKey({
+        actor,
+        snapshot,
+        draft,
+        recentlyInvalidatedStepIds: new Set(),
+        settings: {},
+        sourceGeneration: 1,
+      });
+    const suppressed = createEmptyDraft(5);
+    const equipment = equipmentDraft();
+    expect(importedKey(suppressed)).not.toBe(importedKey({ ...suppressed, acquisitionCorrupt: true }));
+    expect(importedKey(suppressed)).not.toBe(importedKey(equipment));
+    expect(importedKey(equipment)).toBe(importedKey(withQuantity(equipment, 2)));
+    expect(key(actor, equipment)).not.toBe(key(actor, { ...equipment, applyAttemptStepIds: ["ancestry-level-1"] }));
   });
 
   it("coalesces same-key in-flight work", async () => {
@@ -100,7 +117,7 @@ describe("actor render foundation cache", () => {
 
     expect(key(actor, draft, { spellRarityCeiling: "rare" })).not.toBe(base);
     expect(key(actor, draft, { unavailableCampaignLanguages: ["draconic"] })).not.toBe(base);
-    expect(key(actor, draft, {}, 4)).not.toBe(base);
+    expect(key(actor, draft, {}, getPackSourceGeneration() + 1)).not.toBe(base);
     expect(key(actor, draft, {}, 0, "next-plan-schema")).not.toBe(base);
   });
 
@@ -117,21 +134,12 @@ describe("actor render foundation cache", () => {
   });
 
   it("keeps catalogue-only cache work stable but misses real compendium source changes", () => {
-    const before = getActorRenderFoundationSourceGeneration();
-    expect(getActorRenderFoundationSourceGeneration()).toBe(before);
-
-    expect(noteActorRenderFoundationSourceChange({ pack: "pf2e.feats-srd", type: "feat" })).toBe(true);
-    expect(getActorRenderFoundationSourceGeneration()).toBe(before + 1);
-  });
-
-  it("rerenders after source generation advances even when another source hook rendered first", () => {
-    const rerender = vi.fn();
-    registerActorRenderFoundationSourceInvalidation(rerender);
-    const before = getActorRenderFoundationSourceGeneration();
-
-    expect(handleActorRenderFoundationSourceChange({ pack: "pf2e.feats-srd", type: "feat" })).toBe(true);
-    expect(getActorRenderFoundationSourceGeneration()).toBe(before + 1);
-    expect(rerender).toHaveBeenCalledOnce();
+    const actor = actorFixture();
+    const draft = equipmentDraft();
+    const before = key(actor, draft);
+    expect(key(actor, withQuantity(draft, 2))).toBe(before);
+    invalidatePackSourceCaches("pf2e.feats-srd");
+    expect(key(actor, draft)).not.toBe(before);
   });
 });
 
@@ -139,7 +147,7 @@ function key(
   actor: ReturnType<typeof actorFixture>,
   draft: DraftState,
   settings: Record<string, unknown> = {},
-  sourceGeneration = 0,
+  sourceGeneration = getPackSourceGeneration(),
   planSchema?: string
 ): string {
   return buildActorRenderFoundationKey({

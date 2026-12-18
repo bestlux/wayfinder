@@ -1,6 +1,7 @@
 export function bindWayfinderInteractions(root, handlers, scrollById, pendingSearchFocus) {
     for (const element of root.querySelectorAll("[data-wayfinder-action]")) {
-        element.addEventListener("click", handlers.onActionClick);
+        const event = element.dataset.wayfinderAction === "set-target-level" ? "change" : "click";
+        element.addEventListener(event, handlers.onActionClick);
     }
     const search = root.querySelector("[data-wayfinder-search]");
     if (search) {
@@ -84,6 +85,10 @@ export function parseWayfinderAction(element) {
             return Number.isInteger(level) && level >= 1 && (open === "true" || open === "false")
                 ? { type: action, level, expanded: open !== "true" }
                 : null;
+        }
+        case "set-target-level": {
+            const level = Number(element.value);
+            return Number.isInteger(level) && level >= 1 && level <= 20 ? { type: action, level } : null;
         }
         case "previous-step":
         case "next-step":
@@ -380,6 +385,7 @@ export function isDraftMutationAction(action) {
         case "clear-option":
         case "target-up":
         case "target-down":
+        case "set-target-level":
             return true;
         default:
             return false;

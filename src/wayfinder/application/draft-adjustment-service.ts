@@ -5,6 +5,7 @@ import type { SkillProgression } from "../domain/skill-progression.js";
 import { isActiveSkillTrainingChoice } from "../domain/skill-training-choice-availability.js";
 import { SLOT_IDS } from "../slot-ids.js";
 import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
+import { orphanedSpellSlotIds } from "./selection-invalidation-service.js";
 
 type BoostRecord = Record<string, { value: AbilityKey[]; selected: AbilityKey | null }>;
 
@@ -258,12 +259,13 @@ export function toggleVoluntaryChoice(
   return true;
 }
 
+export function isDraftTargetLocked(draft: DraftState): boolean {
+  return hasApplyRecoveryState(draft) || (draft.acquisition?.classGrantReconciliations.length ?? 0) > 0;
+}
+
 export function adjustDraftTargetLevel(draft: DraftState, currentLevel: number, delta: number): boolean {
   const nextTargetLevel = Math.min(20, Math.max(currentLevel, draft.targetLevel + delta));
-  if (nextTargetLevel === draft.targetLevel) {
-    return false;
-  }
-  if (hasApplyRecoveryState(draft) || (draft.acquisition?.classGrantReconciliations.length ?? 0) > 0) {
+  if (!Number.isInteger(delta) || nextTargetLevel === draft.targetLevel || isDraftTargetLocked(draft)) {
     return false;
   }
 
@@ -272,6 +274,48 @@ export function adjustDraftTargetLevel(draft: DraftState, currentLevel: number, 
     draft.acquisition = reconcileAcquisitionTargetLevel(draft.acquisition, nextTargetLevel);
   }
   return true;
+}
+
+export interface TargetLevelWarning {
+  level: number;
+  removesSpells: boolean;
+  resetsEquipment: boolean;
+}
+
+export async function requestDraftTargetLevel(
+  draft: DraftState,
+  currentLevel: number,
+  delta: number,
+  deps: {
+    buildPlan: (candidate: DraftState) => Promise<{ steps: readonly PendingStep[] }>;
+    confirm: (warning: TargetLevelWarning) => Promise<boolean>;
+    isCurrent: () => boolean;
+    invalidate: (slotId: string) => void;
+  }
+): Promise<"unchanged" | "changed" | "removed-spells"> {
+  // Retargeting replaces the top-level target and acquisition. Keep both provisional until confirmation.
+  const candidate = { ...draft };
+  if (!adjustDraftTargetLevel(candidate, currentLevel, delta)) return "unchanged";
+  const hasSpells = Object.keys(draft.spellChoices).length > 0 || Object.keys(draft.spellRarityAttestations).length > 0;
+  const removedSlots = hasSpells ? orphanedSpellSlotIds(draft, (await deps.buildPlan(candidate)).steps) : [];
+  const equipment = draft.acquisition;
+  const resetsEquipment = Boolean(
+    equipment &&
+      (equipment.disposition.kind !== "unreviewed" || (equipment.policySnapshot && equipment.lines.length > 0))
+  );
+  const removesSpells = removedSlots.length > 0;
+  if (
+    (removesSpells || resetsEquipment) &&
+    !(await deps.confirm({ level: candidate.targetLevel, removesSpells, resetsEquipment }))
+  ) {
+    return "unchanged";
+  }
+  if ((hasSpells || resetsEquipment) && !deps.isCurrent()) return "unchanged";
+
+  draft.targetLevel = candidate.targetLevel;
+  draft.acquisition = candidate.acquisition;
+  for (const slotId of removedSlots) deps.invalidate(slotId);
+  return removesSpells ? "removed-spells" : "changed";
 }
 
 export function syncLanguageChoiceSelections(

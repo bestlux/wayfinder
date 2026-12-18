@@ -50,6 +50,11 @@
       "FeedbackTooltip": "Report a problem or suggest an idea",
       "IncreaseTarget": "Increase target level",
       "DecreaseTarget": "Decrease target level",
+      "ChangeTargetTitle": "Change the target to level {level}?",
+      "ChangeTargetYes": "Change target",
+      "TargetSpellWarning": "Changing levels will remove spell choices and access notes for steps that disappear.",
+      "TargetEquipmentWarning": "You will need to review starting equipment again. Your cart will be kept.",
+      "TargetSpellsRemoved": "Wayfinder removed spell choices and access notes for steps no longer in the plan.",
       "Guidance": "Wayfinder walks you through ancestry, feats, class paths, spells, ability boosts, and skill increases. Anything it can't handle cleanly, it hands back to your character sheet."
     },
     "Rail": {

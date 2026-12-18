@@ -1,0 +1,33 @@
+<div class="level-card">
+  <div class="level-badge">
+    <span class="level-label">Cur</span>
+    <strong>{{currentLevel}}</strong>
+  </div>
+  <div class="level-badge target">
+    <span class="level-label" aria-hidden="true">Tgt</span>
+    <strong aria-hidden="true">{{targetLevel}}</strong>
+    <select
+      aria-label="{{localize "wayfinder-pf2e.App.TargetLevel"}}"
+      data-wayfinder-target-level
+      data-wayfinder-action="set-target-level"
+      data-wayfinder-focus-id="target-level"
+      {{#unless (or canRaiseTarget canLowerTarget)}}disabled{{/unless}}
+    >
+      {{#if (lt targetLevel currentLevel)}}
+        <option value="{{targetLevel}}" selected disabled>{{targetLevel}}</option>
+      {{/if}}
+      {{#each targetLevels}}
+        <option value="{{this}}" {{#if (eq this ../targetLevel)}}selected{{/if}}>{{this}}</option>
+      {{/each}}
+    </select>
+  </div>
+</div>
+
+<div class="target-controls">
+  <button type="button" class="icon" data-wayfinder-action="target-down" aria-label="{{localize "wayfinder-pf2e.App.DecreaseTarget"}}" {{#unless canLowerTarget}}disabled{{/unless}}>
+    <i class="fa-solid fa-minus"></i>
+  </button>
+  <button type="button" class="icon" data-wayfinder-action="target-up" aria-label="{{localize "wayfinder-pf2e.App.IncreaseTarget"}}" {{#unless canRaiseTarget}}disabled{{/unless}}>
+    <i class="fa-solid fa-plus"></i>
+  </button>
+</div>

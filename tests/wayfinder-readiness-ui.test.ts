@@ -38,9 +38,15 @@ describe("wayfinder readiness UI", () => {
       appTemplate.indexOf('{{else}}\n    <section class="wayfinder-empty wayfinder-empty-planner">')
     );
 
-    expect(emptyBranch).toContain("{{currentLevel}}");
-    expect(emptyBranch).toContain("{{targetLevel}}");
-    expect(emptyBranch).toContain('data-wayfinder-action="target-down"');
-    expect(emptyBranch).toContain('data-wayfinder-action="target-up"');
+    const levelControls = readFileSync(resolve("templates/wayfinder/target-level-controls.hbs"), "utf8");
+    const include = '{{> "modules/wayfinder-pf2e/templates/wayfinder/target-level-controls.hbs"}}';
+    expect(emptyBranch).toContain(include);
+    expect(appTemplate.slice(0, appTemplate.indexOf(emptyBranch))).toContain(include);
+    expect(levelControls).toContain("{{currentLevel}}");
+    expect(levelControls).toContain("{{targetLevel}}");
+    expect(levelControls).toContain('data-wayfinder-action="target-down"');
+    expect(levelControls).toContain('data-wayfinder-action="target-up"');
+    expect(levelControls).toContain('data-wayfinder-action="set-target-level"');
+    expect(levelControls).toContain('aria-label="{{localize "wayfinder-pf2e.App.TargetLevel"}}"');
   });
 });

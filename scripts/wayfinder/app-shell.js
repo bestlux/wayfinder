@@ -26,7 +26,7 @@ import { buildSelectionPane } from "./application/build-selection-pane-service.j
 import { buildSkillPane, compileSkillPaneProgression } from "./application/build-skill-pane-service.js";
 import { prepareCurrentClassGrantPlan } from "./application/class-grant-projection-service.js";
 import { synchronizeDependentSkillTrainingChoices } from "./application/dependent-skill-training-synchronization-service.js";
-import { adjustDraftTargetLevel, setManualStepComplete, setTrainingLoreSelection, setTrainingRuleSelection, syncLanguageChoiceSelections, toggleAncestryMode, toggleBoostChoice, toggleSkillIncreaseSelection, toggleTrainingSkillSelection, toggleVoluntaryChoice, toggleVoluntaryEnabled, toggleVoluntaryLegacy, } from "./application/draft-adjustment-service.js";
+import { isDraftTargetLocked, requestDraftTargetLevel, setManualStepComplete, setTrainingLoreSelection, setTrainingRuleSelection, syncLanguageChoiceSelections, toggleAncestryMode, toggleBoostChoice, toggleSkillIncreaseSelection, toggleTrainingSkillSelection, toggleVoluntaryChoice, toggleVoluntaryEnabled, toggleVoluntaryLegacy, } from "./application/draft-adjustment-service.js";
 import { applyDraftLifecycle, buildApplyAttemptDraft, clearDraftLifecycle, hasApplyRecoveryState, } from "./application/draft-lifecycle-service.js";
 import { DraftPersistenceCoordinator } from "./application/draft-persistence-service.js";
 import { assertDraftSideEffectAllowed, assertFailedApplyRecoveryCandidateCurrent, capturePersistedDraftPrecondition, clearDraftWithWriteGuard, PersistedDraftWriteGuard, readPersistedDraftSnapshot, saveDraftWithWriteGuard, updateActorWithPersistedDraftPrecondition, WayfinderDraftWriteConflictError, } from "./application/draft-write-guard.js";
@@ -494,6 +494,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             actorName: this.actor.name,
             currentLevel: snapshot.level,
             targetLevel: plan.targetLevel,
+            targetLevelLocked: isDraftTargetLocked(draft),
             steps: plan.steps,
             activeStep,
             activePane,
@@ -817,6 +818,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 target.dataset.levelOpen = String(action.expanded);
             }
             return;
+        }
+        if (action.type === "set-target-level" && target instanceof HTMLSelectElement) {
+            // Keep the native value aligned with the displayed badge until a queued adjustment commits.
+            target.value = String(this.#requireDraft().targetLevel);
         }
         this.#rememberInteractiveState();
         if (target.dataset.wayfinderFocusId?.startsWith("picker-")) {
@@ -1176,6 +1181,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 break;
             case "target-down":
                 await this.#adjustTargetLevel(-1);
+                break;
+            case "set-target-level":
+                await this.#adjustTargetLevel(action.level - this.#requireDraft().targetLevel);
                 break;
             case "save-draft":
             case "retry-draft-save":
@@ -2579,15 +2587,21 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return step.kind === "skill-training" && isTrainingStepCompleteFromDraft(step, this.#requireDraft());
     }
     async #adjustTargetLevel(delta) {
-        this.#statusNote = null;
         const snapshot = inspectActor(this.actor);
         const draft = this.#requireDraft();
-        if (!adjustDraftTargetLevel(draft, snapshot.level, delta)) {
+        const result = await requestDraftTargetLevel(draft, snapshot.level, delta, {
+            buildPlan: (candidate) => this.#buildPlan(snapshot, candidate),
+            confirm: confirmTargetLevelChange,
+            isCurrent: () => this.#allowDraftMutation() && this.#draft === draft && inspectActor(this.actor).level === snapshot.level,
+            invalidate: this.#selectionInvalidationService(draft).invalidateSelection,
+        });
+        if (result === "unchanged")
             return;
-        }
+        this.#statusNote =
+            result === "removed-spells" ? game.i18n.localize("wayfinder-pf2e.App.TargetSpellsRemoved") : null;
         this.#pendingActiveStepVisibility = true;
-        if ((await this.#selectionInvalidationService(draft).invalidateOrphanedSpellChoices()).length > 0) {
-            this.#statusNote = "Wayfinder removed player spell attestations whose steps are no longer in the plan.";
+        if (this.element?.querySelector("[data-wayfinder-target-level]:focus")) {
+            this.#pendingControlFocusId = "target-level";
         }
         this.render(false);
     }
@@ -3496,6 +3510,27 @@ function normalizeSpellRarityAttestationInput(claimedBasis, reason) {
         return null;
     }
     return { claimedBasis, reason: reason.trim() };
+}
+async function confirmTargetLevelChange({ level, removesSpells, resetsEquipment, }) {
+    const title = game.i18n.format("wayfinder-pf2e.App.ChangeTargetTitle", { level });
+    const message = [
+        removesSpells && game.i18n.localize("wayfinder-pf2e.App.TargetSpellWarning"),
+        resetsEquipment && game.i18n.localize("wayfinder-pf2e.App.TargetEquipmentWarning"),
+    ]
+        .filter(Boolean)
+        .join(" ");
+    const foundryApi = foundry;
+    const dialog = foundryApi.applications?.api?.DialogV2;
+    if (!dialog)
+        return globalThis.confirm?.(`${title}\n${message}`) === true;
+    const escapeHTML = foundryApi.utils?.escapeHTML ?? fallbackEscapeHtml;
+    return ((await dialog.confirm({
+        window: { title },
+        content: `<p>${escapeHTML(message)}</p>`,
+        modal: true,
+        yes: { label: "wayfinder-pf2e.App.ChangeTargetYes", icon: "fa-solid fa-check" },
+        no: { label: "wayfinder-pf2e.App.ApplyConfirmNo", icon: "fa-solid fa-xmark", default: true },
+    })) === true);
 }
 async function confirmWayfinderClear(message) {
     const foundryApi = foundry;

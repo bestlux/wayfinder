@@ -3,6 +3,7 @@ import { preloadHandlebarsTemplates } from "../../shared/foundry-compat.js";
 
 export const WAYFINDER_TEMPLATE_PATHS = [
   `modules/${MODULE_ID}/templates/equipment-policy-config.hbs`,
+  `modules/${MODULE_ID}/templates/wayfinder/target-level-controls.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/manual-pane.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/boost-pane.hbs`,
   `modules/${MODULE_ID}/templates/wayfinder/skill-increase-pane.hbs`,

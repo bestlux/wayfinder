@@ -34,6 +34,7 @@ export interface BuildWayfinderContextArgs {
   actorName: string;
   currentLevel: number;
   targetLevel: number;
+  targetLevelLocked?: boolean;
   steps: PendingStep[];
   activeStep: PendingStep | null;
   activePane: ActivePane | null;
@@ -57,6 +58,9 @@ export interface WayfinderTemplateContext {
   dossierLine: string;
   currentLevel: number;
   targetLevel: number;
+  targetLevels: number[];
+  canRaiseTarget: boolean;
+  canLowerTarget: boolean;
   hasPendingSteps: boolean;
   canApplyDraft: boolean;
   readinessReady: boolean;
@@ -129,6 +133,8 @@ export async function buildWayfinderContext(args: BuildWayfinderContextArgs): Pr
   const readiness = args.readiness;
   const draftSave = buildDraftSaveView(args.draftSaveState);
   const lifecycleBusy = args.lifecycleBusy ?? false;
+  const canRetarget = !args.targetLevelLocked && !lifecycleBusy;
+  const targetLevels = Array.from({ length: 21 - args.currentLevel }, (_, index) => args.currentLevel + index);
   if (readiness.evaluations.length !== args.steps.length) {
     throw new Error("Wayfinder readiness did not evaluate every planned step.");
   }
@@ -160,6 +166,9 @@ export async function buildWayfinderContext(args: BuildWayfinderContextArgs): Pr
     dossierLine,
     currentLevel: args.currentLevel,
     targetLevel: args.targetLevel,
+    targetLevels,
+    canRaiseTarget: canRetarget && args.targetLevel < 20,
+    canLowerTarget: canRetarget && args.targetLevel > args.currentLevel,
     hasPendingSteps: args.steps.length > 0,
     canApplyDraft: readiness.ready && !draftSave.error && !lifecycleBusy,
     readinessReady: readiness.ready,

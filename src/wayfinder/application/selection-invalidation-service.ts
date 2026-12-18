@@ -18,6 +18,15 @@ export interface SelectionInvalidationDependencies {
   resetClassBoostDraft: () => boolean;
 }
 
+export function orphanedSpellSlotIds(
+  draft: SelectionInvalidationState["draft"],
+  steps: readonly PendingStep[]
+): string[] {
+  const active = new Set(steps.flatMap((step) => (step.kind === "spell-choice" ? [step.slotId] : [])));
+  const candidates = new Set([...Object.keys(draft.spellChoices), ...Object.keys(draft.spellRarityAttestations)]);
+  return [...candidates].filter((slotId) => !active.has(slotId));
+}
+
 export function createSelectionInvalidationService(
   state: SelectionInvalidationState,
   deps: SelectionInvalidationDependencies
@@ -30,14 +39,8 @@ export function createSelectionInvalidationService(
 
   const invalidateByPrefix = (prefix: string): string[] => invalidateSelectionsByPrefix(state, prefix, resetHooks);
   const invalidate = (slotId: string): string[] => invalidateSelectionState(state, slotId, resetHooks);
-  const invalidateOrphanedSpellChoicesForSteps = (steps: readonly PendingStep[]): string[] => {
-    const activeSpellSlotIds = new Set(steps.flatMap((step) => (step.kind === "spell-choice" ? [step.slotId] : [])));
-    const candidateSlotIds = new Set([
-      ...Object.keys(state.draft.spellChoices),
-      ...Object.keys(state.draft.spellRarityAttestations),
-    ]);
-    return [...candidateSlotIds].flatMap((slotId) => (activeSpellSlotIds.has(slotId) ? [] : invalidate(slotId)));
-  };
+  const invalidateOrphanedSpellChoicesForSteps = (steps: readonly PendingStep[]): string[] =>
+    orphanedSpellSlotIds(state.draft, steps).flatMap(invalidate);
 
   return {
     clearSelection(slotId: string): number {

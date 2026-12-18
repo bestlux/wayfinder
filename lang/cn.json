@@ -49,6 +49,11 @@
       "FeedbackTooltip": "报告问题或提出建议",
       "IncreaseTarget": "提高目标等级",
       "DecreaseTarget": "降低目标等级",
+      "ChangeTargetTitle": "将目标等级改为 {level} 级？",
+      "ChangeTargetYes": "更改目标等级",
+      "TargetSpellWarning": "更改等级后，已移除步骤中的法术选择与获取权限备注将一并清除。",
+      "TargetEquipmentWarning": "你需要重新确认初始装备。购物车中的物品会保留。",
+      "TargetSpellsRemoved": "寻路仪已清除不再包含在计划中的步骤所对应的法术选择和获取权限备注。",
       "NoPending": "寻路仪引导步骤均已完成。但角色卡中仍可能保留系统原生或手动选项。",
       "Guidance": "寻路仪负责处理如族裔，专长，职业分支，法术等构筑选项，以及属性提升和技能提升。寻路仪无法准确模拟的内容将交给你的角色卡处理。"
     },

@@ -12,6 +12,8 @@ export async function buildWayfinderContext(args) {
     const readiness = args.readiness;
     const draftSave = buildDraftSaveView(args.draftSaveState);
     const lifecycleBusy = args.lifecycleBusy ?? false;
+    const canRetarget = !args.targetLevelLocked && !lifecycleBusy;
+    const targetLevels = Array.from({ length: 21 - args.currentLevel }, (_, index) => args.currentLevel + index);
     if (readiness.evaluations.length !== args.steps.length) {
         throw new Error("Wayfinder readiness did not evaluate every planned step.");
     }
@@ -39,6 +41,9 @@ export async function buildWayfinderContext(args) {
         dossierLine,
         currentLevel: args.currentLevel,
         targetLevel: args.targetLevel,
+        targetLevels,
+        canRaiseTarget: canRetarget && args.targetLevel < 20,
+        canLowerTarget: canRetarget && args.targetLevel > args.currentLevel,
         hasPendingSteps: args.steps.length > 0,
         canApplyDraft: readiness.ready && !draftSave.error && !lifecycleBusy,
         readinessReady: readiness.ready,

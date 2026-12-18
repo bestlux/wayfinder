@@ -78,6 +78,7 @@ export type WayfinderAction =
   | { type: "clear-option"; stepId: string }
   | { type: "target-up" }
   | { type: "target-down" }
+  | { type: "set-target-level"; level: number }
   | { type: "save-draft" }
   | { type: "retry-draft-save" }
   | { type: "apply-draft" }
@@ -104,7 +105,8 @@ export function bindWayfinderInteractions(
   pendingSearchFocus: { stepId: string; cursor: number } | null
 ): { pendingSearchFocus: null } {
   for (const element of root.querySelectorAll<HTMLElement>("[data-wayfinder-action]")) {
-    element.addEventListener("click", handlers.onActionClick);
+    const event = element.dataset.wayfinderAction === "set-target-level" ? "change" : "click";
+    element.addEventListener(event, handlers.onActionClick);
   }
 
   const search = root.querySelector<HTMLInputElement>("[data-wayfinder-search]");
@@ -205,6 +207,10 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
       return Number.isInteger(level) && level >= 1 && (open === "true" || open === "false")
         ? { type: action, level, expanded: open !== "true" }
         : null;
+    }
+    case "set-target-level": {
+      const level = Number((element as HTMLSelectElement).value);
+      return Number.isInteger(level) && level >= 1 && level <= 20 ? { type: action, level } : null;
     }
     case "previous-step":
     case "next-step":
@@ -502,6 +508,7 @@ export function isDraftMutationAction(action: WayfinderAction): boolean {
     case "clear-option":
     case "target-up":
     case "target-down":
+    case "set-target-level":
       return true;
     default:
       return false;

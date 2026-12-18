@@ -67,25 +67,7 @@
           <p class="rail-dossier-line">{{dossierLine}}</p>
 
           <div class="rail-status-row">
-            <div class="level-card">
-              <div class="level-badge">
-                <span class="level-label">Cur</span>
-                <strong>{{currentLevel}}</strong>
-              </div>
-              <div class="level-badge target">
-                <span class="level-label">Tgt</span>
-                <strong>{{targetLevel}}</strong>
-              </div>
-            </div>
-
-            <div class="target-controls">
-              <button type="button" class="icon" data-wayfinder-action="target-down" aria-label="Lower target level">
-                <i class="fa-solid fa-minus"></i>
-              </button>
-              <button type="button" class="icon" data-wayfinder-action="target-up" aria-label="Raise target level">
-                <i class="fa-solid fa-plus"></i>
-              </button>
-            </div>
+            {{> "modules/wayfinder-pf2e/templates/wayfinder/target-level-controls.hbs"}}
 
             <div class="rail-progress">
               <div class="progress-dots">
@@ -213,25 +195,7 @@
       </div>
 
       <div class="empty-planner-levels" aria-label="Character level planning">
-        <div class="level-card">
-          <div class="level-badge">
-            <span class="level-label">Cur</span>
-            <strong>{{currentLevel}}</strong>
-          </div>
-          <div class="level-badge target">
-            <span class="level-label">Tgt</span>
-            <strong>{{targetLevel}}</strong>
-          </div>
-        </div>
-
-        <div class="target-controls">
-          <button type="button" class="icon" data-wayfinder-action="target-down" aria-label="Lower target level">
-            <i class="fa-solid fa-minus"></i>
-          </button>
-          <button type="button" class="icon" data-wayfinder-action="target-up" aria-label="Raise target level">
-            <i class="fa-solid fa-plus"></i>
-          </button>
-        </div>
+        {{> "modules/wayfinder-pf2e/templates/wayfinder/target-level-controls.hbs"}}
       </div>
     </section>
   {{/if}}

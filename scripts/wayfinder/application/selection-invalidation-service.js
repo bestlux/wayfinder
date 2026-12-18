@@ -1,6 +1,11 @@
 import { clearSelectionState, invalidateSelectionState, invalidateSelectionsByPrefix } from "../invalidation.js";
 import { getSlotIdKind, SLOT_IDS, SLOT_PREFIXES } from "../slot-ids.js";
 import { isEidolonTraditionChoiceSlotId, SUMMONER_SPELL_CHOICE_PREFIX } from "../spell-choice/summoner-tradition.js";
+export function orphanedSpellSlotIds(draft, steps) {
+    const active = new Set(steps.flatMap((step) => (step.kind === "spell-choice" ? [step.slotId] : [])));
+    const candidates = new Set([...Object.keys(draft.spellChoices), ...Object.keys(draft.spellRarityAttestations)]);
+    return [...candidates].filter((slotId) => !active.has(slotId));
+}
 export function createSelectionInvalidationService(state, deps) {
     const resetHooks = {
         resetAncestryBoostDraft: deps.resetAncestryBoostDraft,
@@ -9,14 +14,7 @@ export function createSelectionInvalidationService(state, deps) {
     };
     const invalidateByPrefix = (prefix) => invalidateSelectionsByPrefix(state, prefix, resetHooks);
     const invalidate = (slotId) => invalidateSelectionState(state, slotId, resetHooks);
-    const invalidateOrphanedSpellChoicesForSteps = (steps) => {
-        const activeSpellSlotIds = new Set(steps.flatMap((step) => (step.kind === "spell-choice" ? [step.slotId] : [])));
-        const candidateSlotIds = new Set([
-            ...Object.keys(state.draft.spellChoices),
-            ...Object.keys(state.draft.spellRarityAttestations),
-        ]);
-        return [...candidateSlotIds].flatMap((slotId) => (activeSpellSlotIds.has(slotId) ? [] : invalidate(slotId)));
-    };
+    const invalidateOrphanedSpellChoicesForSteps = (steps) => orphanedSpellSlotIds(state.draft, steps).flatMap(invalidate);
     return {
         clearSelection(slotId) {
             let cleared = clearSelectionState(state, slotId, resetHooks);

@@ -12,6 +12,20 @@ The `module.json` checked into the repo is the **development** manifest. The rel
 npm run package
 ```
 
+`npm run build` still writes individual, debuggable modules to the checked-in
+`scripts/` tree. Packaging turns those modules into a small `scripts/wayfinder.js`
+entry and one shared `scripts/runtime-<hash>.js` file. Other script paths stay
+available as small re-exports for the Foundry probes. They share the same runtime
+and load only when requested. To measure packaged startup after a build, run
+`npm run package:artifact` and serve the whole `dist/release/package/` directory.
+Use the checkout for probes that compare served bytes with development files.
+
+Qualified packaging independently rebuilds the bundled scripts from the exact Git
+commit and compares every output path and byte to the staged files and ZIP. In
+`package-evidence.json`, `scriptSourcesSha256` identifies the complete manifest of
+input JavaScript paths and digests. The shared runtime uses that digest as its
+`candidateSourceSha256`. Each original module path keeps its own Git blob digest.
+
 ## Qualify a release candidate
 
 The committed PF2E physical-grant registry and generated Markdown report are checked by ordinary `npm run check` without requiring an external checkout. Before qualified packaging, run the release-only source gate against the exact clean PF2E pin. Set `PF2E_REPO` when the checkout is not in a conventional sibling location:

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { bundleReleaseScripts } from "./bundle-scripts.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const defaultOutDir = "dist/release";
@@ -18,7 +19,7 @@ export const requiredPackageEntries = [
   "licenses/THIRD-PARTY-NOTICES.md",
   "templates/wayfinder-app.hbs",
 ];
-const packageDirectories = ["assets", "licenses", "scripts", "styles", "templates", "lang"];
+const packageDirectories = ["assets", "licenses", "styles", "templates", "lang"];
 const requiredTopLevelFiles = ["LEGAL.md", "LICENSE.md"];
 const optionalPackageFiles = ["README.md", "CHANGELOG.md"];
 const forbiddenPackageEntryPatterns = [
@@ -223,25 +224,18 @@ async function listFiles(root, current = root) {
   return files.sort((left, right) => left.localeCompare(right));
 }
 
-async function pruneSourceMaps(packageRoot) {
-  const scriptsRoot = path.join(packageRoot, "scripts");
-  const scriptFiles = await listFiles(scriptsRoot);
-
-  for (const entry of scriptFiles) {
-    const absolutePath = path.join(scriptsRoot, entry);
-
-    if (entry.endsWith(".map")) {
-      await rm(absolutePath);
-      continue;
-    }
-
-    if (!entry.endsWith(".js")) continue;
-
-    const content = await readFile(absolutePath, "utf8");
-    const withoutSourceMapReference = content.replace(/\r?\n\/\/# sourceMappingURL=.*\r?\n?$/u, "\n");
-    if (withoutSourceMapReference !== content) {
-      await writeFile(absolutePath, withoutSourceMapReference);
-    }
+async function stageScripts(packageRoot) {
+  const scriptsRoot = path.join(repoRoot, "scripts");
+  const sources = new Map();
+  for (const entry of await listFiles(scriptsRoot)) {
+    if (entry.endsWith(".map")) continue;
+    if (!entry.endsWith(".js")) throw new Error(`Unexpected generated script file: ${entry}.`);
+    sources.set(`scripts/${entry}`, await readFile(path.join(scriptsRoot, entry)));
+  }
+  for (const [entry, bytes] of await bundleReleaseScripts(sources)) {
+    const target = path.join(packageRoot, normalizePackageReference(entry, "Bundled script"));
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, bytes);
   }
 }
 
@@ -548,7 +542,7 @@ async function main() {
     await copyRequiredFile(file, packageRoot);
   }
 
-  await pruneSourceMaps(packageRoot);
+  await stageScripts(packageRoot);
 
   for (const file of optionalPackageFiles) {
     await copyOptionalFile(file, packageRoot);

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { PHYSICAL_GRANT_COVERAGE_PF2E_VERSION } from "../../scripts/wayfinder/domain/physical-grant-route-registry.js";
 import { qualifyWf51ReleaseOverlay } from "../foundry-smoke/wf51-release-overlay-evidence.mjs";
 import { parseGeneratedCharacterWealthModule } from "../starting-equipment/generate-character-wealth.mjs";
+import { bundleReleaseScripts } from "./bundle-scripts.mjs";
 import {
   buildReleaseManifest,
   requiredPackageEntriesForManifest,
@@ -309,6 +310,11 @@ export async function bindPackageOutput({ repoRoot, outputRoot, repo, tag, versi
   if (JSON.stringify(packageFiles) !== JSON.stringify(archiveNames)) {
     throw new Error("ZIP entries differ from the staged package tree.");
   }
+  const scripts = await candidateScriptBundle(repoRoot, candidateGitSha);
+  const archivedScripts = archiveNames.filter((entry) => entry.startsWith("scripts/"));
+  if (archivedScripts.length !== scripts.files.size || archivedScripts.some((entry) => !scripts.files.has(entry))) {
+    throw new Error("Bundled script paths differ from the exact candidate build.");
+  }
   const assetHashes = [];
   for (const archiveEntry of archiveEntries) {
     const stagedBytes = await readContainedFile(packageRoot, path.join(packageRoot, archiveEntry.path));
@@ -322,6 +328,7 @@ export async function bindPackageOutput({ repoRoot, outputRoot, repo, tag, versi
       entryPath: archiveEntry.path,
       sourceManifestBytes,
       releaseManifestBytes,
+      scripts,
     });
     if (!stagedBytes.equals(sourceBytes.packaged)) {
       throw new Error(`Staged package entry ${archiveEntry.path} does not derive from the exact candidate source bytes.`);
@@ -348,6 +355,7 @@ export async function bindPackageOutput({ repoRoot, outputRoot, repo, tag, versi
     tag,
     repository: repo,
     zipSha256,
+    scriptSourcesSha256: sha256(scripts.sourceManifest),
     packageManifestSha256: sha256(summaryBytes),
     entryCount: assetHashes.length,
     entriesManifestSha256: sha256(canonicalJson(assetHashes)),
@@ -493,18 +501,33 @@ async function captureLocalModuleFiles(repoRoot) {
   );
 }
 
-async function candidateSourceBytes({ repoRoot, candidateGitSha, entryPath, sourceManifestBytes, releaseManifestBytes }) {
+async function candidateScriptBundle(repoRoot, gitSha) {
+  const { stdout } = await execFileAsync("git", ["ls-tree", "-rz", gitSha, "--", "scripts/"], { cwd: repoRoot });
+  const sources = new Map();
+  for (const record of stdout.split("\0").filter(Boolean)) {
+    const match = /^100(?:644|755) blob [0-9a-f]{40}\t(scripts\/.+)$/u.exec(record);
+    if (!match) throw new Error("Expected regular tracked files in scripts/.");
+    const entry = match[1];
+    if (entry.endsWith(".map")) continue;
+    if (!entry.endsWith(".js")) throw new Error(`Unexpected generated script file: ${entry}.`);
+    sources.set(entry, await readGitBlob(repoRoot, gitSha, entry));
+  }
+  const sourceManifest = canonicalJson([...sources].map(([path, bytes]) => ({ path, sha256: sha256(bytes) })));
+  return { sources, sourceManifest, files: await bundleReleaseScripts(sources) };
+}
+
+async function candidateSourceBytes({
+  repoRoot, candidateGitSha, entryPath, sourceManifestBytes, releaseManifestBytes, scripts,
+}) {
   if (entryPath === "module.json") {
     return { candidate: sourceManifestBytes, packaged: releaseManifestBytes };
   }
+  if (scripts.files.has(entryPath)) {
+    // Facades retain their own source identity. The shared chunk derives from the complete input manifest.
+    return { candidate: scripts.sources.get(entryPath) ?? scripts.sourceManifest, packaged: scripts.files.get(entryPath) };
+  }
   const candidate = await readGitBlob(repoRoot, candidateGitSha, entryPath);
-  if (!entryPath.endsWith(".js")) return { candidate, packaged: candidate };
-  const packaged = Buffer.from(
-    candidate
-      .toString("utf8")
-      .replace(/\r?\n\/\/# sourceMappingURL=.*\r?\n?$/u, "\n"),
-  );
-  return { candidate, packaged };
+  return { candidate, packaged: candidate };
 }
 
 async function readGitBlob(repoRoot, gitSha, relativePath) {

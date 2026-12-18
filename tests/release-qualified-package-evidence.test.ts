@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { bundleReleaseScripts } from "../tools/release/bundle-scripts.mjs";
 import { buildReleaseManifest } from "../tools/release/prepare-package.mjs";
 import {
   assertSafeArchivePath,
@@ -59,6 +60,9 @@ describe("WF-080-52 qualified package evidence", () => {
     expect(evidence.zipSha256).toBe(sha256(fixture.zip));
     expect(evidence.entries).toHaveLength(fixture.entries.length);
     expect(evidence.entries.every((entry) => /^[0-9a-f]{64}$/u.test(entry.candidateSourceSha256))).toBe(true);
+    expect(evidence.entries.find((entry) => entry.path.startsWith("scripts/runtime-"))?.candidateSourceSha256).toBe(
+      evidence.scriptSourcesSha256
+    );
     expect(evidence.entriesManifestSha256).toMatch(/^[0-9a-f]{64}$/u);
     expect(evidence.module).toMatchObject({
       id: "wayfinder-pf2e",
@@ -103,12 +107,18 @@ describe("WF-080-52 qualified package evidence", () => {
     ).rejects.toThrow(/zip sha-256/i);
   }, 30_000);
 
-  it("rejects a self-consistent ZIP and summary when staged assets differ from candidate source", async () => {
+  it.each([
+    "lang/en.json",
+    "scripts/runtime-",
+    "scripts/alias.js",
+  ])("rejects a self-consistent ZIP and summary with substituted %s bytes", async (prefix) => {
     const fixture = await packageFixture();
-    const stagedPath = join(fixture.root, "dist/qualified/package/lang/en.json");
+    const changed = fixture.entries.find(([name]) => name.startsWith(prefix))?.[0];
+    if (!changed) throw new Error("Missing staged test file");
+    const stagedPath = join(fixture.root, "dist/qualified/package", changed);
     await writeFile(stagedPath, '{"substituted":true}\n');
     const tamperedEntries = fixture.entries.map(([entryPath, bytes]) =>
-      entryPath === "lang/en.json"
+      entryPath === changed
         ? ([entryPath, Buffer.from('{"substituted":true}\n')] as [string, Buffer])
         : [entryPath, bytes]
     ) as [string, Buffer][];
@@ -311,6 +321,13 @@ async function packageFixture() {
   const releaseManifest = buildReleaseManifest(sourceManifest, { repo: repository, tag, version });
   const outputRoot = join(root, "dist/qualified");
   const packageRoot = join(outputRoot, "package");
+  const scripts = new Map([
+    ["scripts/wayfinder.js", Buffer.from('import { flag } from "./alias.js"; console.log(flag);\n')],
+    ["scripts/alias.js", Buffer.from('export { flag } from "./state.js";\n')],
+    ["scripts/state.js", Buffer.from("export const flag = new Set();\n")],
+  ]);
+  await mkdir(join(root, "scripts"));
+  for (const [name, bytes] of scripts) await writeFile(join(root, name), bytes);
   const contents: Record<string, Buffer> = {
     "LEGAL.md": Buffer.from("legal"),
     "LICENSE.md": Buffer.from("license"),
@@ -320,7 +337,7 @@ async function packageFixture() {
     "licenses/ORC-NOTICE.md": Buffer.from("orc"),
     "licenses/THIRD-PARTY-NOTICES.md": Buffer.from("third"),
     "module.json": Buffer.from(`${JSON.stringify(releaseManifest, null, 2)}\n`),
-    "scripts/wayfinder.js": Buffer.from("export {};\n"),
+    ...Object.fromEntries(await bundleReleaseScripts(scripts)),
     "styles/wayfinder.css": Buffer.from(".wayfinder {}\n"),
     "templates/wayfinder-app.hbs": Buffer.from("<main></main>\n"),
   };
@@ -329,7 +346,7 @@ async function packageFixture() {
     const target = join(packageRoot, entryPath);
     await mkdir(join(target, ".."), { recursive: true });
     await writeFile(target, bytes);
-    if (entryPath !== "module.json") {
+    if (entryPath !== "module.json" && !entryPath.startsWith("scripts/")) {
       const source = join(root, entryPath);
       await mkdir(join(source, ".."), { recursive: true });
       await writeFile(source, bytes);

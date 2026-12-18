@@ -40,8 +40,8 @@ independently licensed artwork, synthetic data, and short original copy.
 ## fast-sha256-js
 
 Wayfinder includes Dmitry Chestnykh's `fast-sha256-js` implementation in
-`src/shared/vendor/fast-sha256.ts`, distributed as
-`scripts/shared/vendor/fast-sha256.js`. The source comes from
+`src/shared/vendor/fast-sha256.ts`, bundled into the shared Wayfinder runtime
+and re-exported by `scripts/shared/vendor/fast-sha256.js`. The source comes from
 [revision 3aef11eb8222f819dc255996d86ba976f205dca2](https://github.com/dchest/fast-sha256-js/blob/3aef11eb8222f819dc255996d86ba976f205dca2/src/sha256.ts).
 The original source file's SHA-256 is
 `648efef1072e47bff2a943338e3c40b5a723ec4094c08360e09aa1a643fff036`.

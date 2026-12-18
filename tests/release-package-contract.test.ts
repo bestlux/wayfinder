@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { bundleReleaseScripts } from "../tools/release/bundle-scripts.mjs";
 import { compareGeneratedScriptDirectories } from "../tools/release/check-generated-scripts.mjs";
 import {
   requiredPackageEntries,
@@ -147,6 +148,18 @@ describe("release package contract", () => {
     }
   });
 
+  it("bundles only the supplied script graph and ignores input traversal order", async () => {
+    const scripts = new Map([
+      ["scripts/wayfinder.js", Buffer.from('import { state } from "./alias.js"; console.log(state);')],
+      ["scripts/alias.js", Buffer.from('export { state } from "./state.js";')],
+      ["scripts/state.js", Buffer.from("export const state = new Map();")],
+    ]);
+    const files = await bundleReleaseScripts(scripts);
+    expect(await bundleReleaseScripts(new Map([...scripts].reverse()))).toEqual(files);
+    scripts.set("scripts/alias.js", Buffer.from('export { state } from "./settings.js";'));
+    await expect(bundleReleaseScripts(scripts)).rejects.toThrow(/unknown script .*settings\.js/iu);
+  });
+
   it("builds a normal release package without inspection-only qualification metadata", { timeout: 15_000 }, () => {
     const output = "dist/test-release-package-contract";
     rmSync(resolve(output), { force: true, recursive: true });
@@ -163,6 +176,45 @@ describe("release package contract", () => {
       expect(manifest.entries).not.toContain("INSPECTION-ONLY.txt");
       expect(existsSync(resolve(output, "INSPECTION-ONLY.txt"))).toBe(false);
       expect(existsSync(resolve(output, "module.zip"))).toBe(true);
+
+      const scripts = resolve(output, "package", "scripts");
+      const chunks = readdirSync(scripts).filter((name) => /^runtime-[-\w]+\.js$/u.test(name));
+      expect(chunks).toHaveLength(1);
+      const entry = readFileSync(join(scripts, "wayfinder.js"), "utf8");
+      expect(entry.match(/^import .*$/gmu)).toEqual([expect.stringContaining(`from "./${chunks[0]}"`)]);
+      const runtime = readFileSync(join(scripts, chunks[0]), "utf8");
+      expect(runtime).not.toMatch(/^import |sourceMappingURL=/mu);
+      expect(manifest.entries.some((name: string) => name.endsWith(".map"))).toBe(false);
+
+      // Load the package in native ESM so that the test runner cannot merge separate state graphs.
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `
+            import assert from "node:assert/strict";
+            const hooks = new Map();
+            globalThis.Hooks = {once: (event, callback) => hooks.set(event, callback), on() {}};
+            globalThis.game = {settings: {register() {}, registerMenu() {}}};
+            globalThis.foundry = {applications: {
+              api: {ApplicationV2: class {}, HandlebarsApplicationMixin: Base => Base},
+              handlebars: {loadTemplates: async () => []},
+            }};
+            await import("./wayfinder.js?foundryVersion=14");
+            assert.deepEqual([...hooks.keys()], ["init", "ready"]);
+            hooks.get("init")();
+            const { WayfinderApp } = await import("./wayfinder-app.js");
+            const shell = await import("./wayfinder/app-shell.js");
+            assert.equal(typeof WayfinderApp, "function");
+            assert.equal(WayfinderApp, shell.WayfinderApp);
+            const adapter = await import("./wayfinder/application/starting-equipment-ui-adapter.js");
+            const equipment = await import("./wayfinder/application/equipment-acquisition-runtime-service.js");
+            assert.equal(adapter.getStartingEquipmentUiAdapter(), equipment.getFoundryEquipmentAcquisitionRuntime().uiAdapter);
+          `,
+        ],
+        { cwd: scripts, stdio: "pipe" }
+      );
     } finally {
       rmSync(resolve(output), { force: true, recursive: true });
     }

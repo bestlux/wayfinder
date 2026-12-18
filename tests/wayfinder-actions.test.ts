@@ -7,8 +7,42 @@ import {
   scrollActiveStepIntoView,
   showPendingAction,
 } from "../src/wayfinder/actions";
+import { SemanticCommandQueue } from "../src/wayfinder/application/semantic-command-queue";
 
 describe("Wayfinder actions", () => {
+  it.each([
+    "toggle-language-choice",
+    "select-class-choice",
+    "select-singleton-choice",
+  ] as const)("ignores repeated %s clicks on an old choice during render and keeps distinct edits", async (type) => {
+    const queue = new SemanticCommandQueue();
+    const edits: string[] = [];
+    let rendered!: () => void;
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve;
+    });
+    const control = () =>
+      ({ setAttribute: () => undefined, removeAttribute: () => undefined }) as unknown as HTMLElement;
+    const click = (target: HTMLElement, value: string) => {
+      if (isPendingChoice(target, { type, stepId: "step", value })) return;
+      const pending = queue.enqueue(async () => {
+        edits.push(value);
+        await rendering;
+      });
+      if (pending !== null) return showPendingAction(target, pending);
+    };
+    const first = control();
+    const choice = click(first, "first");
+    await expect.poll(() => edits).toEqual(["first"]);
+    expect(click(first, "first")).toBeUndefined();
+    const other = click(control(), "other");
+    rendered();
+    await Promise.all([choice, other]);
+    expect(edits).toEqual(["first", "other"]);
+    await click(first, "first");
+    expect(edits).toEqual(["first", "other", "first"]);
+  });
+
   it("pins navigation to the step displayed by the clicked control", () => {
     for (const wayfinderAction of ["previous-step", "next-step"]) {
       const dataset = { wayfinderAction, stepId: "cantrips" };

@@ -64,6 +64,15 @@ describe("Foundry smoke lifecycle contract", () => {
     expect(appShell).not.toContain("recoverableDraft.applyAttemptStepIds = []");
   });
 
+  it("keeps changed selection commands pending until their controls have rendered", () => {
+    const finalize = appShell.slice(
+      appShell.indexOf("async #finalizeSelectionCommand"),
+      appShell.indexOf("async #synchronizeNativeClassGrantAuthority")
+    );
+    expect(finalize).toContain("await this.render(false);");
+    expect(finalize).not.toMatch(/^\s*this\.render\(false\);/mu);
+  });
+
   it("guards every actor-bound draft write and retains deferred recovery paths", () => {
     expect(appShell).toContain("saveDraftWithWriteGuard(this.actor, draft, currentLevel, this.#draftWriteGuard)");
     expect(appShell).toContain("clearDraftWithWriteGuard(this.actor, snapshot.level, this.#draftWriteGuard)");

@@ -3276,12 +3276,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     await this.#syncDependentChoicesAfterBuildChange();
     if (result.shouldAdvance) {
       if (await this.#navigation.advance(origin)) this.#pendingActiveStepVisibility = true;
-      this.render(false);
-      return;
     }
 
-    if (result.shouldRender) {
-      this.render(false);
+    // Old toggle controls still express the previous state until the replacement is mounted.
+    if (result.shouldAdvance || result.shouldRender) {
+      await this.render(false);
     }
   }
 

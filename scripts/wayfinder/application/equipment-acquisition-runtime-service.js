@@ -16,6 +16,7 @@ import { createEquipmentCatalogueDraftContext, createEquipmentCatalogueService, 
 import { profileEquipmentStage } from "./equipment-performance-profiler.js";
 import { resolveCurrentEquipmentSourceDiagnostics, resolveEquipmentPolicyForActor, } from "./equipment-policy-service.js";
 import { createEquipmentPreviewProjector } from "./equipment-preview-projector.js";
+import { isSimpleEquipmentPrice } from "./equipment-quick-add.js";
 import { materializedPhysicalItemSize, prepareTransientDraftedEquipmentActor, resolvePreparedDraftedEquipmentSize, } from "./equipment-size-preparation-service.js";
 import { sortEquipmentSourceDiagnostics } from "./equipment-source-policy.js";
 import { isQualifiedKitSource, prepareAdventurersPackExpansion } from "./pf2e-kit-adapter.js";
@@ -91,7 +92,7 @@ export function createEquipmentAcquisitionRuntime(options) {
             ? "indexed"
             : preparedPrice === null
                 ? "pending"
-                : `${preparedPrice.linePriceCopper}:${preparedPrice.materializedQuantity}:${preparedPrice.pricePer}`;
+                : `${preparedPrice.linePriceCopper}:${preparedPrice.materializedQuantity}:${preparedPrice.pricePer}:${isSimpleEquipmentPrice(preparedPrice)}`;
         let records = uiRecordByEntry.get(entry);
         if (!records) {
             records = new Map();
@@ -1808,6 +1809,7 @@ function toUiRecord(entry, preparedPrice) {
         rarity: entry.rarity,
         sourceLabel: equipmentCatalogueSourceLabel(entry.publicationSlug),
         priceCopper: preparedPriceCopper,
+        simplePrice: isSimpleEquipmentPrice(preparedPrice),
         priceLabel: formatCopper(preparedPriceCopper),
         priceContext: preparedPrice && (preparedPrice.materializedQuantity !== 1 || preparedPrice.pricePer !== 1)
             ? Object.freeze({

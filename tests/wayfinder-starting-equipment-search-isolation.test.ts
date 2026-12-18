@@ -128,7 +128,7 @@ describe("starting equipment search isolation", () => {
     expect(replace).toContain("startingEquipmentViewRevision !== this.#equipmentSearchScheduler.viewRevision");
   });
 
-  it("keeps structural, review, retain, setup, handoff, and removal commands on full fallback renders", () => {
+  it("keeps structural, review, retain, setup, and handoff commands on full fallback renders", () => {
     const dispatchStart = appShell.indexOf("async #dispatchAction");
     const dispatchEnd = appShell.indexOf("#onSearchInput =", dispatchStart);
     const dispatch = appShell.slice(dispatchStart, dispatchEnd);
@@ -146,7 +146,6 @@ describe("starting equipment search isolation", () => {
       "request-equipment-item-exception",
       "approve-equipment-item-exception",
       "revoke-equipment-policy-judgment",
-      "remove-equipment-line",
       "review-equipment-purchases",
       "retain-all-equipment",
       "acknowledge-equipment-handoff",
@@ -215,6 +214,8 @@ describe("starting equipment search isolation", () => {
 
     expect(panel).toContain('#equipmentScheduledRenderIntent = "facet"');
     expect(panel).toContain("#equipmentSearchScheduler.schedule");
+    expect(panel).toContain('"immediate"');
+    expect(source).not.toContain('"immediate"');
     expect(panel).not.toContain("#draftDidChange");
     expect(source).toContain("#equipmentSourceSearchByStepId.set(stepId, input.value)");
     expect(source).toContain("#pendingEquipmentSourceSearchFocus");

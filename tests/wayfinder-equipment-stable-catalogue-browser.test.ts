@@ -63,6 +63,7 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       const previousPageButton = document.querySelector<HTMLButtonElement>("[data-stable-page='previous']")!;
       const nextPageButton = document.querySelector<HTMLButtonElement>("[data-stable-page='next']")!;
       let previewedSourceUuid: string | null = null;
+      const purchases: string[] = [];
       const controller = new window.EquipmentStableCatalogue({
         host,
         viewport,
@@ -72,6 +73,10 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
         nextPageButton,
         onPreview: (row) => {
           previewedSourceUuid = row.sourceUuid;
+        },
+        onQuickAdd: (event) => {
+          const { stepId, sourceUuid, equipmentQuickAdd } = (event.currentTarget as HTMLButtonElement).dataset;
+          purchases.push(`${stepId}:${sourceUuid}:${equipmentQuickAdd}`);
         },
       });
       const rows = Array.from({ length: 1_138 }, (_, index) => ({
@@ -92,6 +97,10 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
         priceLabel: index === 5 ? "View for exact price" : `${index + 1} cp`,
         pricePending: index === 5,
         canAdd: index !== 5 && index !== 6,
+        quickAdd:
+          index === 0
+            ? { label: "Add", priceCopper: 1, ariaLabel: "Buy Equipment 0 with coin · 1 cp", focusId: "add:0" }
+            : undefined,
         previewing: false,
       }));
       let rowProjectionCalls = 0;
@@ -115,9 +124,19 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       await nextFrame();
       const initialRowProjectionCalls = rowProjectionCalls;
       const firstRoot = viewport.querySelector<HTMLElement>("[data-result-index='0']")!;
+      const add = firstRoot.querySelector<HTMLButtonElement>("[data-equipment-quick-add]")!;
+      add.focus();
+      add.click();
+      const quickAdd = {
+        purchases,
+        previewedSourceUuid,
+        keyboard: add.dataset.keyboardFocus,
+        ariaLabel: add.ariaLabel,
+        nodeCount: 1 + firstRoot.querySelectorAll("*").length,
+      };
       const initialKeyboardFocusMarker = firstRoot.querySelector("button")?.getAttribute("data-keyboard-focus");
       const updatedRows = [...rows];
-      updatedRows[0] = { ...rows[0]!, name: "Updated Equipment 0" };
+      updatedRows[0] = { ...rows[0]!, name: "Updated Equipment 0", canAdd: false, quickAdd: undefined };
       controller.setProjection({
         key: "fixture:preview",
         orderKey: "fixture-order",
@@ -137,6 +156,9 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       });
       const volatilePatchProjectionCalls = rowProjectionCalls - initialRowProjectionCalls;
       const stableOrderUpdate = {
+        quickAdd,
+        inactive: add.hidden && add.disabled && !add.hasAttribute("data-equipment-quick-add"),
+        focusedPreview: document.activeElement === firstRoot.querySelector("[data-equipment-item]"),
         indexBuilds: viewport.dataset.orderIndexBuildCount,
         nodePreserved: firstRoot === viewport.querySelector("[data-result-index='0']"),
         updatedName: firstRoot.querySelector(".equipment-result-name")?.textContent,
@@ -234,7 +256,20 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       pinnedRemovedAfterBlur: true,
       previewedSourceUuid: "Compendium.pf2e.equipment-srd.Item.720",
       stableViewport: true,
-      stableOrderUpdate: { indexBuilds: "1", nodePreserved: true, updatedName: "Updated Equipment 0" },
+      stableOrderUpdate: {
+        indexBuilds: "1",
+        nodePreserved: true,
+        updatedName: "Updated Equipment 0",
+        inactive: true,
+        focusedPreview: true,
+        quickAdd: {
+          purchases: ["starting-equipment-level-1:Compendium.pf2e.equipment-srd.Item.0:1"],
+          previewedSourceUuid: null,
+          keyboard: "true",
+          ariaLabel: "Buy Equipment 0 with coin · 1 cp",
+          nodeCount: 12,
+        },
+      },
       totalCanvasHeight: `${1_138 * 72}px`,
     });
     expect(evidence.immediateRows).toBeLessThanOrEqual(20);
@@ -293,8 +328,12 @@ browserIt("keeps comparison facts visible across widths, locales, and text zoom"
           index % 2 === 0
             ? "此物品需要游戏主持人批准一个同样非常长的例外理由"
             : "This item requires Game Master approval for a deliberately long exception reason",
-        priceLabel: "查看以核对准确价格",
-        canAdd: false,
+        priceLabel: index % 2 === 0 ? "1 gp" : "查看以核对准确价格",
+        canAdd: index % 2 === 0,
+        quickAdd:
+          index % 2 === 0
+            ? { label: "添加", priceCopper: 100, ariaLabel: "购买 · 1 gp", focusId: `add:${index}` }
+            : undefined,
         previewing: false,
       }));
       const controller = new window.EquipmentStableCatalogue({ host, viewport, canvas });

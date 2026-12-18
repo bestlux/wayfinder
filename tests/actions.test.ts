@@ -2,6 +2,26 @@ import { describe, expect, it } from "vitest";
 import { parseWayfinderAction } from "../src/wayfinder/actions";
 
 describe("wayfinder actions", () => {
+  it("routes only explicit, whole-copper quick adds through the existing coin command", () => {
+    const parse = (equipmentQuickAdd?: string) =>
+      parseWayfinderAction({
+        dataset: {
+          wayfinderAction: "quick-add-equipment-item",
+          stepId: "gear",
+          sourceUuid: "dagger",
+          equipmentQuickAdd,
+        },
+      } as unknown as HTMLElement);
+    expect(parse("20")).toEqual({
+      type: "add-equipment-item",
+      stepId: "gear",
+      sourceUuid: "dagger",
+      funding: "currency",
+      quickAddPriceCopper: 20,
+    });
+    for (const invalid of [undefined, "", "-1", "1.5", "2e3", "999999999999999999"]) expect(parse(invalid)).toBeNull();
+  });
+
   it("parses dataset-backed selection actions", () => {
     const action = parseWayfinderAction({
       dataset: {

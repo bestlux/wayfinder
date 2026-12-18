@@ -8,10 +8,10 @@ import { EquipmentStableCatalogue, } from "./equipment-stable-catalogue.js";
  * is detected by DOM identity and disposes the obsolete controller exactly once.
  */
 export class EquipmentStableCatalogueHost {
-    #onPreview;
+    #options;
     #mounted = null;
     constructor(options = {}) {
-        this.#onPreview = options.onPreview;
+        this.#options = options;
     }
     update(update) {
         const host = update.root.querySelector("[data-equipment-stable-host]");
@@ -34,7 +34,8 @@ export class EquipmentStableCatalogueHost {
                 canvas,
                 previousPageButton: host.querySelector("[data-equipment-stable-page='previous']"),
                 nextPageButton: host.querySelector("[data-equipment-stable-page='next']"),
-                onPreview: this.#onPreview,
+                onPreview: this.#options.onPreview,
+                onQuickAdd: this.#options.onQuickAdd,
             });
             this.#mounted = { host, viewport, canvas, controller };
         }

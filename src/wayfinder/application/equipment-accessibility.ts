@@ -5,7 +5,7 @@ const EQUIPMENT_RENDER_FOCUS_SETTLEMENT_ATTEMPTS = 8;
 
 export function equipmentItemFocusId(
   sourceUuid: string,
-  action: "preview" | "coin" | "request-exception" | "approve-exception" | "titan"
+  action: "preview" | "quick-add" | "coin" | "request-exception" | "approve-exception" | "titan"
 ): string {
   return `starting-equipment-item:${sourceUuid}:${action}`;
 }
@@ -31,6 +31,9 @@ export function equipmentFilterFocusId(filterKey: string, value: string): string
 
 export function startingEquipmentFocusCandidates(target: HTMLElement | null): string[] | null {
   if (!target?.closest(".starting-equipment-pane")) return null;
+  // The durable catalogue keeps the focused button (or its preview) in place.
+  // An async purchase must not steal focus back if the player already moved on.
+  if (target.dataset.wayfinderAction === "quick-add-equipment-item") return null;
 
   const candidates: string[] = [];
   const controlId = target.closest<HTMLElement>("[data-wayfinder-focus-id]")?.dataset.wayfinderFocusId;

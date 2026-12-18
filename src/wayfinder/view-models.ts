@@ -432,6 +432,8 @@ export interface StartingEquipmentCatalogueRecord {
   } | null;
   /** Browse-only exact price enrichment is still pending; transaction actions always resolve afresh. */
   readonly pricePending?: boolean;
+  /** Exact single-item quote without configuration. Always re-resolved before purchase. */
+  readonly simplePrice?: boolean;
   readonly bulkLabel: string;
   readonly handsLabel: string | null;
   readonly traits: readonly string[];
@@ -442,6 +444,12 @@ export interface StartingEquipmentCatalogueRecord {
 }
 
 export interface StartingEquipmentCataloguePaneRow extends StartingEquipmentCatalogueRecord {
+  readonly quickAdd?: {
+    readonly priceCopper: number;
+    readonly label: string;
+    readonly ariaLabel: string;
+    readonly focusId: string;
+  };
   readonly comparisonLabel: string | null;
   readonly comparisonExplanation: string | null;
   readonly typeIcon: string;

@@ -13,8 +13,12 @@ import {
 } from "../application/equipment-accessibility.js";
 import type { StartingEquipmentCatalogueRecordSource } from "../application/equipment-catalogue-record-source.js";
 import type { EquipmentPreviewProjection } from "../application/equipment-preview-projector.js";
+import {
+  canQuickAddEquipment,
+  equipmentSpentCopper,
+  equipmentUsedAllowanceIds,
+} from "../application/equipment-quick-add.js";
 import type { EquipmentSourceDiagnostic } from "../application/equipment-source-policy.js";
-import { resolveAcquisitionPrice } from "../domain/acquisition-ledger.js";
 import type { EconomicHandoffReason } from "../domain/economic-baseline.js";
 import {
   itemLevelWithinCurrencyBoundary,
@@ -158,20 +162,15 @@ export function buildStartingEquipmentPane(
     ? resolveEquipmentItemLevelBoundary(policy.subject.targetLevel, policy.resolvedRecipe.kind)
     : null;
   const budgetCopper = policy?.budgetCopper ?? 1_500;
-  const spentCopper = acquisition?.lines.reduce((sum, line) => sum + chargedCopper(line), 0) ?? 0;
+  const spentCopper = equipmentSpentCopper(acquisition?.lines ?? []);
   const reviewedRemaining =
     acquisition?.disposition.kind === "purchase-ledger" || acquisition?.disposition.kind === "retain-all"
       ? acquisition.disposition.review.remainingCopper
       : null;
   const remainingCopper = reviewedRemaining ?? Math.max(0, budgetCopper - spentCopper);
-  const usedAllowanceIds = new Set(
-    acquisition?.lines.flatMap((line) => {
-      const funding = line.funding;
-      if (funding.lane !== "allowance") return [];
-      const assignment = funding.assignment;
-      return assignment.mode === "player" ? [assignment.allowanceId] : [];
-    }) ?? []
-  );
+  const usedAllowanceIds = equipmentUsedAllowanceIds(acquisition?.lines ?? []);
+  const quickAddAllowed = canQuickAddEquipment(draft) && !setupOptions?.startAuthorityNeedsConfirmation;
+  const grantSources = new Set(acquisition?.plannedClassGrants.map((grant) => grant.expected.sourceUuid));
   const availableAllowances =
     policy?.allowances.filter((allowance) => !usedAllowanceIds.has(allowance.allowanceId)) ?? [];
   const browseRecordSource = catalogueReady ? catalogue.recordSource : null;
@@ -213,11 +212,27 @@ export function buildStartingEquipmentPane(
         ? dedupeAllowanceLevels(availableAllowances.filter((allowance) => allowance.itemLevel >= record.level))
         : [];
     const exceptionPending = pendingExceptionSourceUuids.has(record.sourceUuid);
+    const canChooseTitanMauler =
+      catalogue.titanMauler.required && catalogue.titanMauler.selectedSourceUuid === null && record.titanMaulerEligible;
+    const canQuickAdd =
+      quickAddAllowed &&
+      canBuyWithCurrency &&
+      record.simplePrice === true &&
+      !record.pricePending &&
+      !record.priceContext &&
+      !record.unavailableReason &&
+      !record.exceptionRequestable &&
+      !exceptionPending &&
+      record.itemType !== "kit" &&
+      !eligibleAllowances.length &&
+      !canChooseTitanMauler &&
+      !grantSources.has(record.sourceUuid);
     const previewing = record.sourceUuid === catalogue.previewSourceUuid;
     const volatileKey = JSON.stringify([
       resultWindow.offset + Math.max(0, index),
       currencyAffordable,
       canBuyWithCurrency,
+      canQuickAdd,
       eligibleAllowances.map((allowance) => [allowance.allowanceId, allowance.itemLevel, allowance.remaining]),
       exceptionPending,
       setupOptions?.isGm === true,
@@ -268,6 +283,9 @@ export function buildStartingEquipmentPane(
       price: priceLabel,
       availability: resultAvailability,
     });
+    const buyAriaLabel = localize("wayfinder-pf2e.StartingEquipment.Accessibility.BuyItemWithCoin", {
+      name: record.name,
+    });
     const row: CataloguePaneRow = {
       ...record,
       resultIndex: resultWindow.offset + Math.max(0, index),
@@ -291,9 +309,16 @@ export function buildStartingEquipmentPane(
         name: resultLabel,
       }),
       previewFocusId: equipmentItemFocusId(record.sourceUuid, "preview"),
-      buyAriaLabel: localize("wayfinder-pf2e.StartingEquipment.Accessibility.BuyItemWithCoin", {
-        name: record.name,
-      }),
+      buyAriaLabel,
+      quickAdd:
+        canQuickAdd && record.priceCopper !== null
+          ? {
+              priceCopper: record.priceCopper,
+              label: localize("wayfinder-pf2e.StartingEquipment.Actions.Add"),
+              ariaLabel: `${buyAriaLabel} · ${priceLabel}`,
+              focusId: equipmentItemFocusId(record.sourceUuid, "quick-add"),
+            }
+          : undefined,
       buyFocusId: equipmentItemFocusId(record.sourceUuid, "coin"),
       unavailableAriaLabel: localize("wayfinder-pf2e.StartingEquipment.Accessibility.CannotAddItem", {
         name: record.name,
@@ -309,10 +334,7 @@ export function buildStartingEquipmentPane(
         name: record.name,
       }),
       approveExceptionFocusId: equipmentItemFocusId(record.sourceUuid, "approve-exception"),
-      canChooseTitanMauler:
-        catalogue.titanMauler.required &&
-        catalogue.titanMauler.selectedSourceUuid === null &&
-        record.titanMaulerEligible,
+      canChooseTitanMauler,
       titanMaulerAriaLabel: localize("wayfinder-pf2e.StartingEquipment.Accessibility.ChooseTitanForItem", {
         name: record.name,
       }),
@@ -1009,13 +1031,6 @@ function fundingLabel(
       : localize("wayfinder-pf2e.StartingEquipment.Funding.Allowance");
   }
   return localize("wayfinder-pf2e.StartingEquipment.Funding.Currency");
-}
-
-function chargedCopper(line: NonNullable<DraftState["acquisition"]>["lines"][number]): number {
-  if (line.funding.lane === "class-grant") return 0;
-  const resolved = resolveAcquisitionPrice(line.price);
-  if (resolved.ok === false) return line.price.linePriceCopper;
-  return line.funding.lane === "allowance" ? resolved.value.supplementalCopper : resolved.value.totalCopper;
 }
 
 function isPermanentItemType(itemType: string): boolean {

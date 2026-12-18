@@ -3,6 +3,7 @@ import type { WayfinderStepEvaluation } from "../domain/step-evaluation.js";
 import type { StartingEquipmentStep } from "../domain/step-types.js";
 import type { StartingEquipmentStepPane } from "../view-models.js";
 import type { PickerSearchRequest } from "./picker-search-scheduler.js";
+import type { StartingEquipmentCommand } from "./starting-equipment-command-service.js";
 
 export const EQUIPMENT_POLICY_PART = "equipment-policy";
 export const EQUIPMENT_CATALOGUE_PART = "equipment-catalogue";
@@ -19,7 +20,7 @@ export const EQUIPMENT_RENDER_PARTS = [
 ] as const;
 
 export type StartingEquipmentRenderPart = (typeof EQUIPMENT_RENDER_PARTS)[number];
-export type StartingEquipmentRenderIntent = "search" | "facet" | "window" | "preview" | "quantity" | "recipe";
+export type StartingEquipmentRenderIntent = "search" | "facet" | "window" | "preview" | "cart" | "quantity" | "recipe";
 
 export interface StartingEquipmentRenderIdentity {
   readonly stepId: string;
@@ -129,14 +130,32 @@ export function startingEquipmentPartsForIntent(
       return [EQUIPMENT_DETAIL_PART];
     case "recipe":
       return [EQUIPMENT_POLICY_PART, EQUIPMENT_STATUS_PART];
+    case "cart":
+      return [EQUIPMENT_DETAIL_PART, EQUIPMENT_CART_PART, EQUIPMENT_STATUS_PART];
     case "quantity":
       return [...EQUIPMENT_RENDER_PARTS];
   }
 }
 
+/** Coin changes patch affordability in the stable host. Allowances also change the policy summary. */
+export function startingEquipmentCartIntent(
+  draft: DraftState,
+  command: StartingEquipmentCommand
+): "cart" | "quantity" | undefined {
+  const line =
+    command.type === "add-line"
+      ? command.line
+      : command.type === "remove-line"
+        ? draft.acquisition?.lines.find((candidate) => candidate.lineId === command.lineId)
+        : null;
+  if (line?.funding.lane === "currency") return "cart";
+  if (line?.funding.lane === "allowance") return "quantity";
+  return undefined;
+}
+
 export function canUseStartingEquipmentCommandPartial(
   draft: DraftState,
-  intent: Extract<StartingEquipmentRenderIntent, "quantity" | "recipe">
+  intent: Extract<StartingEquipmentRenderIntent, "cart" | "quantity" | "recipe">
 ): boolean {
   const acquisition = draft.acquisition;
   if (!acquisition || draft.acquisitionCorrupt) return false;

@@ -1,3 +1,5 @@
+import type { StartingEquipmentCataloguePaneRow } from "../view-models.js";
+
 export interface EquipmentStableCatalogueRow {
   readonly sourceUuid: string;
   readonly name: string;
@@ -15,6 +17,7 @@ export interface EquipmentStableCatalogueRow {
   readonly priceLabel: string;
   readonly pricePending?: boolean;
   readonly canAdd: boolean;
+  readonly quickAdd?: StartingEquipmentCataloguePaneRow["quickAdd"];
   readonly previewing: boolean;
 }
 
@@ -46,6 +49,7 @@ export interface EquipmentStableCatalogueOptions {
   readonly previousPageButton?: HTMLButtonElement | null;
   readonly nextPageButton?: HTMLButtonElement | null;
   readonly onPreview?: (row: EquipmentStableCatalogueRow, button: HTMLButtonElement, stepId: string) => void;
+  readonly onQuickAdd?: (event: Event) => void;
 }
 
 interface EquipmentStableCatalogueRange {
@@ -54,6 +58,7 @@ interface EquipmentStableCatalogueRange {
 }
 
 interface MountedEquipmentRow {
+  readonly add: HTMLButtonElement;
   readonly root: HTMLElement;
   readonly button: HTMLButtonElement;
   readonly name: HTMLElement;
@@ -91,6 +96,7 @@ export class EquipmentStableCatalogue {
   readonly #previousPageButton: HTMLButtonElement | null;
   readonly #nextPageButton: HTMLButtonElement | null;
   readonly #onPreview: EquipmentStableCatalogueOptions["onPreview"];
+  readonly #onQuickAdd: EquipmentStableCatalogueOptions["onQuickAdd"];
   readonly #mountedBySourceUuid = new Map<string, MountedEquipmentRow>();
   #projection: EquipmentStableCatalogueProjection | null = null;
   #indexBySourceUuid = new Map<string, number>();
@@ -114,6 +120,7 @@ export class EquipmentStableCatalogue {
     this.#previousPageButton = options.previousPageButton ?? null;
     this.#nextPageButton = options.nextPageButton ?? null;
     this.#onPreview = options.onPreview;
+    this.#onQuickAdd = options.onQuickAdd;
 
     this.#viewport.classList.add("is-stable-catalogue");
     this.#viewport.addEventListener("scroll", this.#onScroll, { passive: true });
@@ -178,7 +185,9 @@ export class EquipmentStableCatalogue {
     this.#assertActive();
     const totalHeight = (this.#projection?.sourceUuids.length ?? 0) * this.#rowHeightPx;
     const maximumScrollTop = Math.max(0, totalHeight - this.#viewport.clientHeight);
-    this.#viewport.scrollTop = clamp(Number.isFinite(scrollTop) ? scrollTop : 0, 0, maximumScrollTop);
+    const target = clamp(Number.isFinite(scrollTop) ? scrollTop : 0, 0, maximumScrollTop);
+    if (target === this.#viewport.scrollTop && containsRange(this.#mountedRange, this.#visibleRange())) return;
+    this.#viewport.scrollTop = target;
     this.#lastScrollTop = this.#viewport.scrollTop;
     this.#mountedRange = { start: 0, end: 0 };
     this.#bindRange(this.#emergencyRange(this.#visibleRange()));
@@ -352,7 +361,7 @@ export class EquipmentStableCatalogue {
   #mountOrPatch(row: EquipmentStableCatalogueRow, index: number, total: number): MountedEquipmentRow {
     let mounted = this.#mountedBySourceUuid.get(row.sourceUuid);
     if (!mounted) {
-      mounted = createMountedRow(this.#canvas.ownerDocument, row, index);
+      mounted = createMountedRow(this.#canvas.ownerDocument, row, index, this.#projection!.stepId, this.#onQuickAdd);
       this.#mountedBySourceUuid.set(row.sourceUuid, mounted);
     }
     if (mounted.row !== row) patchMountedRow(mounted, row);
@@ -421,7 +430,13 @@ export class EquipmentStableCatalogue {
   }
 }
 
-function createMountedRow(document: Document, row: EquipmentStableCatalogueRow, index: number): MountedEquipmentRow {
+function createMountedRow(
+  document: Document,
+  row: EquipmentStableCatalogueRow,
+  index: number,
+  stepId: string,
+  onQuickAdd: EquipmentStableCatalogueOptions["onQuickAdd"]
+): MountedEquipmentRow {
   const root = document.createElement("article");
   root.className = "equipment-result-row equipment-stable-result-row";
   root.setAttribute("role", "listitem");
@@ -437,11 +452,8 @@ function createMountedRow(document: Document, row: EquipmentStableCatalogueRow, 
   button.dataset.sourceUuid = row.sourceUuid;
   button.dataset.wayfinderAction = "preview-equipment-item";
 
-  const art = document.createElement("span");
-  art.className = "equipment-result-art";
-  art.setAttribute("aria-hidden", "true");
   const icon = document.createElement("i");
-  art.append(icon);
+  icon.setAttribute("aria-hidden", "true");
 
   const copy = document.createElement("span");
   copy.className = "equipment-result-copy";
@@ -461,10 +473,18 @@ function createMountedRow(document: Document, row: EquipmentStableCatalogueRow, 
 
   const price = document.createElement("span");
   price.className = "equipment-result-price";
-  button.append(art, copy, price);
-  root.append(button);
+  button.append(icon, copy, price);
 
-  const mounted = { root, button, name, level, rarity, comparison, meta, price, icon, row, index };
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "equipment-quick-add";
+  add.dataset.keyboardFocus = "true";
+  add.dataset.sourceUuid = row.sourceUuid;
+  add.dataset.stepId = stepId;
+  if (onQuickAdd) add.addEventListener("click", onQuickAdd);
+  root.append(button, add);
+
+  const mounted = { root, button, add, name, level, rarity, comparison, meta, price, icon, row, index };
   patchMountedRow(mounted, row);
   return mounted;
 }
@@ -481,7 +501,7 @@ function patchMountedRow(mounted: MountedEquipmentRow, row: EquipmentStableCatal
   mounted.button.dataset.filterSource = row.sourceLabel;
   mounted.button.dataset.filterType = row.itemType;
   mounted.button.dataset.wayfinderFocusId = row.previewFocusId;
-  mounted.icon.className = `fa-solid ${row.typeIcon}`;
+  mounted.icon.className = `equipment-result-art fa-solid ${row.typeIcon}`;
   mounted.name.textContent = row.name;
   mounted.level.textContent = row.levelLabel;
   mounted.rarity.className = `tag rarity-${row.rarity}`;
@@ -492,6 +512,21 @@ function patchMountedRow(mounted: MountedEquipmentRow, row: EquipmentStableCatal
   mounted.meta.textContent = `${row.itemTypeLabel} · ${row.sourceLabel}${row.unavailableReason ? ` · ${row.unavailableReason}` : ""}`;
   mounted.price.classList.toggle("is-unaffordable", visuallyBlocked);
   mounted.price.textContent = row.priceLabel;
+  const { add, button } = mounted;
+  if (row.quickAdd) {
+    add.dataset.wayfinderAction = "quick-add-equipment-item";
+    add.dataset.equipmentQuickAdd = String(row.quickAdd.priceCopper);
+    add.dataset.wayfinderFocusId = row.quickAdd.focusId;
+    add.ariaLabel = row.quickAdd.ariaLabel;
+    add.title = row.quickAdd.ariaLabel;
+    add.textContent = row.quickAdd.label;
+  } else {
+    if (add.ownerDocument.activeElement === add) button.focus({ preventScroll: true });
+    delete add.dataset.wayfinderAction;
+    delete add.dataset.equipmentQuickAdd;
+    delete add.dataset.wayfinderFocusId;
+  }
+  add.disabled = add.hidden = !row.quickAdd;
 }
 
 function containsRange(container: EquipmentStableCatalogueRange, candidate: EquipmentStableCatalogueRange): boolean {

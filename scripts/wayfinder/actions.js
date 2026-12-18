@@ -206,6 +206,15 @@ export function parseWayfinderAction(element) {
             return element.dataset.stepId && element.dataset.sourceUuid
                 ? { type: action, stepId: element.dataset.stepId, sourceUuid: element.dataset.sourceUuid }
                 : null;
+        case "quick-add-equipment-item": {
+            const { stepId, sourceUuid, equipmentQuickAdd } = element.dataset;
+            if (!stepId || !sourceUuid || !equipmentQuickAdd || !/^\d+$/u.test(equipmentQuickAdd))
+                return null;
+            const quickAddPriceCopper = Number(equipmentQuickAdd);
+            return Number.isSafeInteger(quickAddPriceCopper)
+                ? { type: "add-equipment-item", stepId, sourceUuid, funding: "currency", quickAddPriceCopper }
+                : null;
+        }
         case "add-equipment-item": {
             const funding = element.dataset.funding;
             if (!element.dataset.stepId || !element.dataset.sourceUuid)

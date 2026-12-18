@@ -59,6 +59,7 @@ export type WayfinderAction =
       sourceUuid: string;
       funding: "currency" | "allowance";
       allowanceId?: string;
+      quickAddPriceCopper?: number;
     }
   | { type: "choose-titan-mauler-equipment"; stepId: string; sourceUuid: string }
   | { type: "remove-equipment-line"; stepId: string; lineId: string }
@@ -329,6 +330,14 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
       return element.dataset.stepId && element.dataset.sourceUuid
         ? { type: action, stepId: element.dataset.stepId, sourceUuid: element.dataset.sourceUuid }
         : null;
+    case "quick-add-equipment-item": {
+      const { stepId, sourceUuid, equipmentQuickAdd } = element.dataset;
+      if (!stepId || !sourceUuid || !equipmentQuickAdd || !/^\d+$/u.test(equipmentQuickAdd)) return null;
+      const quickAddPriceCopper = Number(equipmentQuickAdd);
+      return Number.isSafeInteger(quickAddPriceCopper)
+        ? { type: "add-equipment-item", stepId, sourceUuid, funding: "currency", quickAddPriceCopper }
+        : null;
+    }
     case "add-equipment-item": {
       const funding = element.dataset.funding;
       if (!element.dataset.stepId || !element.dataset.sourceUuid) return null;

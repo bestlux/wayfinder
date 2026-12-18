@@ -20,6 +20,10 @@ export function equipmentFilterFocusId(filterKey, value) {
 export function startingEquipmentFocusCandidates(target) {
     if (!target?.closest(".starting-equipment-pane"))
         return null;
+    // The durable catalogue keeps the focused button (or its preview) in place.
+    // An async purchase must not steal focus back if the player already moved on.
+    if (target.dataset.wayfinderAction === "quick-add-equipment-item")
+        return null;
     const candidates = [];
     const controlId = target.closest("[data-wayfinder-focus-id]")?.dataset.wayfinderFocusId;
     if (controlId)

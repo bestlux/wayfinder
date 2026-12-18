@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createEmptyDraft } from "../src/draft-service";
 import { equipmentCatalogueRecordSourceFromRecords } from "../src/wayfinder/application/equipment-catalogue-record-source";
+import { canCommitEquipmentQuickAdd } from "../src/wayfinder/application/equipment-quick-add";
 import { reconcileAcquisitionTargetLevel } from "../src/wayfinder/domain/acquisition-draft";
 import { CLASS_GRANT_PROFILE_UUIDS, createPlannedClassGrant } from "../src/wayfinder/domain/class-grant-reconciliation";
 import {
@@ -52,6 +53,77 @@ function catalogueRows(pane: ReturnType<typeof buildStartingEquipmentPaneLocaliz
  */
 
 describe("starting equipment pane", () => {
+  it("offers quick add only for exact single-item coin purchases, rechecking the live budget and quote", () => {
+    const draft = createEmptyDraft(5);
+    const line = acquisitionLine({ permanence: "consumable" });
+    const acquisition = acquisitionFixture({ lines: [], disposition: "unreviewed" }).draft;
+    draft.acquisition = acquisition;
+    const record: StartingEquipmentCatalogueRecord = {
+      sourceUuid: line.sourceUuid,
+      name: "Potion",
+      itemType: "consumable",
+      level: 1,
+      rarity: "common",
+      sourceLabel: "Player Core",
+      priceCopper: 100,
+      priceLabel: "1 gp",
+      simplePrice: true,
+      bulkLabel: "L",
+      handsLabel: "1",
+      traits: [],
+      available: true,
+      unavailableReason: null,
+      exceptionRequestable: false,
+      titanMaulerEligible: false,
+    };
+    const project = (item = record) =>
+      catalogueRows(
+        buildStartingEquipmentPane(
+          createStartingEquipmentStep(5),
+          draft,
+          { state: "incomplete", complete: false, status: "Review purchases", issue: null },
+          {
+            state: "ready",
+            message: "",
+            query: "",
+            matchedRecordCount: 1,
+            recordSource: equipmentCatalogueRecordSourceFromRecords([item]),
+            filters: [],
+            activeFilters: {},
+            previewSourceUuid: null,
+            titanMauler: { required: true, selectedSourceUuid: null },
+          }
+        )
+      )[0]!;
+    expect(project().quickAdd).toMatchObject({
+      priceCopper: 100,
+      label: "Add",
+      ariaLabel: "Buy Potion with coin · 1 gp",
+    });
+    expect(canCommitEquipmentQuickAdd(draft, line, 100)).toBe(true);
+    expect(canCommitEquipmentQuickAdd(draft, line, 99)).toBe(false);
+    expect(canCommitEquipmentQuickAdd(draft, acquisitionLine(), 100)).toBe(false);
+    for (const change of [
+      { simplePrice: false },
+      { pricePending: true },
+      { itemType: "kit" },
+      { itemType: "weapon" },
+      { available: false },
+      { exceptionRequestable: true },
+      { titanMaulerEligible: true },
+      { priceContext: { materializedQuantity: 10, pricePer: 10 } },
+    ])
+      expect(project({ ...record, ...change }).quickAdd).toBeUndefined();
+    draft.acquisition = { ...acquisition, lines: [acquisitionLine({ requestedQuantity: 10 })] };
+    expect(project().quickAdd).toBeUndefined();
+    expect(canCommitEquipmentQuickAdd(draft, line, 100)).toBe(false);
+    draft.acquisition = acquisition;
+    expect(project().quickAdd).toBeDefined();
+    draft.acquisition = acquisitionFixture().draft;
+    expect(project().quickAdd).toBeUndefined();
+    expect(canCommitEquipmentQuickAdd(draft, line, 100)).toBe(false);
+  });
+
   it("announces item comparison facts and explains ABP without changing the draft", () => {
     const draft = createEmptyDraft(1);
     draft.acquisition = acquisitionFixture({ lines: [], disposition: "unreviewed" }).draft;

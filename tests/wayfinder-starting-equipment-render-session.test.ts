@@ -13,13 +13,14 @@ import {
   EQUIPMENT_POLICY_PART,
   EQUIPMENT_STATUS_PART,
   type StartingEquipmentRenderRequest,
+  startingEquipmentCartIntent,
   startingEquipmentPartsForIntent,
   startingEquipmentRenderIdentity,
 } from "../src/wayfinder/application/starting-equipment-render-session";
 import type { StartingEquipmentStep } from "../src/wayfinder/domain/step-types";
 import { STARTING_EQUIPMENT_RESULT_WINDOW } from "../src/wayfinder/starting-equipment-result-window";
 import type { StartingEquipmentStepPane } from "../src/wayfinder/view-models";
-import { acquisitionFixture } from "./fixtures/acquisition-fixture";
+import { acquisitionFixture, acquisitionLine } from "./fixtures/acquisition-fixture";
 
 describe("starting equipment render session", () => {
   it("invalidates exact step, target, policy, source, and stale view revisions", () => {
@@ -117,6 +118,11 @@ describe("starting equipment render session", () => {
     expect(startingEquipmentPartsForIntent("facet")).toEqual([EQUIPMENT_CATALOGUE_PART, EQUIPMENT_DETAIL_PART]);
     expect(startingEquipmentPartsForIntent("window")).toEqual([EQUIPMENT_CATALOGUE_PART, EQUIPMENT_DETAIL_PART]);
     expect(startingEquipmentPartsForIntent("preview")).toEqual([EQUIPMENT_DETAIL_PART]);
+    expect(startingEquipmentPartsForIntent("cart")).toEqual([
+      EQUIPMENT_DETAIL_PART,
+      EQUIPMENT_CART_PART,
+      EQUIPMENT_STATUS_PART,
+    ]);
     expect(startingEquipmentPartsForIntent("recipe")).toEqual([EQUIPMENT_POLICY_PART, EQUIPMENT_STATUS_PART]);
     expect(startingEquipmentPartsForIntent("quantity")).toEqual([
       EQUIPMENT_POLICY_PART,
@@ -129,6 +135,12 @@ describe("starting equipment render session", () => {
 
   it("allows command partials only while readiness cannot transition", () => {
     const unreviewed = reviewedDraft("unreviewed");
+    expect(startingEquipmentCartIntent(unreviewed, { type: "add-line", line: acquisitionLine() })).toBe("cart");
+    expect(startingEquipmentCartIntent(unreviewed, { type: "remove-line", lineId: "line-1" })).toBe("cart");
+    expect(startingEquipmentCartIntent(unreviewed, { type: "remove-line", lineId: "missing" })).toBeUndefined();
+    expect(startingEquipmentCartIntent(unreviewed, { type: "review-purchases" })).toBeUndefined();
+    expect(canUseStartingEquipmentCommandPartial(unreviewed, "cart")).toBe(true);
+    expect(canUseStartingEquipmentCommandPartial(reviewedDraft(), "cart")).toBe(false);
     expect(canUseStartingEquipmentCommandPartial(unreviewed, "quantity")).toBe(true);
     expect(canUseStartingEquipmentCommandPartial(reviewedDraft(), "quantity")).toBe(false);
 

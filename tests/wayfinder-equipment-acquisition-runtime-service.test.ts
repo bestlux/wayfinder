@@ -936,7 +936,7 @@ describe("equipment acquisition runtime", () => {
 
     expect(materializedProjection(projection)).toMatchObject({
       state: "ready",
-      records: [{ name: "Dagger", priceCopper: 200, priceLabel: "2 gp" }],
+      records: [{ name: "Dagger", priceCopper: 200, priceLabel: "2 gp", simplePrice: true }],
     });
     expect(getDocument).not.toHaveBeenCalled();
     expect(prepareBrowsePhysicalItems).not.toHaveBeenCalled();

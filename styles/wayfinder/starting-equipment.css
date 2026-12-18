@@ -727,6 +727,32 @@
   box-shadow: inset 3px 0 0 var(--wf-primary);
 }
 
+.wayfinder-app .equipment-quick-add {
+  align-self: center;
+  flex: none;
+  width: auto;
+  min-width: 1.8rem;
+  min-height: 1.8rem;
+  margin-right: 0.4rem;
+  padding: 0.18rem 0.48rem;
+  border: 1px solid var(--wf-rule-strong);
+  border-radius: 0.3rem;
+  background: transparent;
+  color: var(--wf-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.wayfinder-app .equipment-quick-add[hidden] {
+  display: none;
+}
+
+.wayfinder-app .equipment-quick-add:is(:hover, :focus-visible) {
+  border-color: var(--wf-primary);
+  background: var(--wf-primary);
+  color: white;
+}
+
 .wayfinder-app .equipment-result-skeleton-band {
   position: absolute;
   z-index: 2;
@@ -1695,11 +1721,33 @@
     max-width: none;
     text-align: left;
   }
+
+  .wayfinder-app .equipment-quick-add {
+    padding: 0;
+    font-size: 0;
+  }
+
+  .wayfinder-app .equipment-quick-add::before {
+    content: "+";
+    font-size: 1rem;
+  }
 }
 
 @container equipment-catalogue (max-width: 14rem) {
   .wayfinder-app .equipment-result-list {
     --wayfinder-equipment-result-row-height: 8.5rem;
+  }
+
+  .wayfinder-app .equipment-result {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wayfinder-app .equipment-result-art {
+    display: none;
+  }
+
+  .wayfinder-app .equipment-stable-result-row .equipment-result-price {
+    grid-column: 1;
   }
 }
 

@@ -394,6 +394,7 @@
       },
       "Errors": {
         "Add": "Wayfinder could not add this equipment item. Check the equipment policy and try again.",
+        "QuickAddChanged": "The purchase options changed. Check the item details and remaining coin before buying.",
         "ChooseTitanMauler": "Wayfinder could not choose this Titan Mauler weapon. Check the equipment policy and try again.",
         "CustomLumpSum": "Enter a non-negative custom lump sum with at most two decimal places.",
         "QuantityInteger": "Enter a whole-number quantity from {minimum} to {maximum}.",

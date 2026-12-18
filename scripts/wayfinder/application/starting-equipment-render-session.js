@@ -65,9 +65,24 @@ export function startingEquipmentPartsForIntent(intent) {
             return [EQUIPMENT_DETAIL_PART];
         case "recipe":
             return [EQUIPMENT_POLICY_PART, EQUIPMENT_STATUS_PART];
+        case "cart":
+            return [EQUIPMENT_DETAIL_PART, EQUIPMENT_CART_PART, EQUIPMENT_STATUS_PART];
         case "quantity":
             return [...EQUIPMENT_RENDER_PARTS];
     }
+}
+/** Coin changes patch affordability in the stable host. Allowances also change the policy summary. */
+export function startingEquipmentCartIntent(draft, command) {
+    const line = command.type === "add-line"
+        ? command.line
+        : command.type === "remove-line"
+            ? draft.acquisition?.lines.find((candidate) => candidate.lineId === command.lineId)
+            : null;
+    if (line?.funding.lane === "currency")
+        return "cart";
+    if (line?.funding.lane === "allowance")
+        return "quantity";
+    return undefined;
 }
 export function canUseStartingEquipmentCommandPartial(draft, intent) {
     const acquisition = draft.acquisition;

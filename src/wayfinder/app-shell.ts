@@ -134,6 +134,7 @@ import {
   requiresEquipmentStartConfirmation,
 } from "./application/equipment-policy-service.js";
 import { parseMaterializedEquipmentQuantity } from "./application/equipment-quantity-entry.js";
+import { canCommitEquipmentQuickAdd } from "./application/equipment-quick-add.js";
 import {
   createEquipmentSearchScheduler,
   scheduleEquipmentSearchInput,
@@ -184,6 +185,7 @@ import {
 import { createSelectionInvalidationService } from "./application/selection-invalidation-service.js";
 import { isSelectionMaterializedOnActor } from "./application/selection-materialization-service.js";
 import { SemanticCommandQueue } from "./application/semantic-command-queue.js";
+import { StartingEquipmentCommandBlockedError } from "./application/starting-equipment-command-error.js";
 import {
   executeStartingEquipmentCommand,
   type StartingEquipmentCommand,
@@ -208,6 +210,7 @@ import {
   type StartingEquipmentRenderPart,
   type StartingEquipmentRenderRequest,
   type StartingEquipmentRenderSession,
+  startingEquipmentCartIntent,
   startingEquipmentPartsForIntent,
   startingEquipmentRenderIdentity,
 } from "./application/starting-equipment-render-session.js";
@@ -452,6 +455,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #equipmentCriteriaRevisionByStepId = new Map<string, number>();
   #equipmentResultMeasurementsByStepId = new Map<string, EquipmentResultMeasurements>();
   #equipmentStableCatalogue = new EquipmentStableCatalogueHost({
+    onQuickAdd: (event) => void this.#onActionClick(event),
     onPreview: (row, button, stepId) => {
       this.#rememberInteractiveState();
       this.#pendingEquipmentFocusIds = [row.previewFocusId];
@@ -494,6 +498,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #lastDraftSavePhase: DraftSaveState["phase"] = "idle";
   #pickerRenderSession: { sourceRevision: number; session: PickerRenderSession } | null = null;
   #equipmentRenderSession: StartingEquipmentRenderSession | null = null;
+  #pendingEquipmentCartStepId: string | null = null;
   #equipmentProjectionSignalByViewRevision = new Map<number, AbortSignal>();
   #pickerSearchScheduler = new PickerSearchScheduler({
     delayMs: PICKER_SEARCH_DELAY_MS,
@@ -1070,6 +1075,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#syncEquipmentResultWindow(committedSession.pane, context.equipmentRequest);
       }
       const renderedParts = startingEquipmentPartsForIntent(context.equipmentRequest.intent);
+      if (renderedParts.includes(EQUIPMENT_CART_PART)) this.#pendingEquipmentCartStepId = null;
       for (const part of renderedParts) {
         const target = root.querySelector<HTMLElement>(`[data-application-part="${part}"]`);
         if (!target) continue;
@@ -1119,6 +1125,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       ? { sourceRevision: context.pickerSourceRevision, session: context.pickerRenderSession }
       : null;
     this.#equipmentRenderSession = context.equipmentRenderSession;
+    this.#pendingEquipmentCartStepId = null;
     if (context.equipmentRenderSession) this.#syncEquipmentResultWindow(context.equipmentRenderSession.pane, null);
 
     this.#pendingSearchFocus = bindWayfinderInteractions(
@@ -1660,7 +1667,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
           action.sourceUuid,
           action.funding === "allowance"
             ? { lane: "allowance", allowanceId: action.allowanceId! }
-            : { lane: "currency" }
+            : { lane: "currency" },
+          action.quickAddPriceCopper
         );
         break;
       case "choose-titan-mauler-equipment":
@@ -1696,7 +1704,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#clearStartingEquipmentFilters(action.stepId);
         this.#resetEquipmentResultWindow(action.stepId);
         this.#equipmentScheduledRenderIntent = "facet";
-        this.#equipmentSearchScheduler.schedule(action.stepId, this.#equipmentSearchByStepId.get(action.stepId) ?? "");
+        this.#equipmentSearchScheduler.schedule(
+          action.stepId,
+          this.#equipmentSearchByStepId.get(action.stepId) ?? "",
+          "immediate"
+        );
         break;
       case "set-equipment-result-window":
         this.#setEquipmentResultWindow(action.stepId, action.offset);
@@ -1793,7 +1805,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         : this.#equipmentResultWindow(request.stepId);
     const equipmentRequest: StartingEquipmentRenderRequest = {
       ...request,
-      intent,
+      intent: this.#pendingEquipmentCartStepId === request.stepId ? "quantity" : intent,
       criteriaRevision: this.#equipmentCriteriaRevision(request.stepId),
       announceWindow,
       ...resultWindow,
@@ -1817,6 +1829,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     stepId: string,
     intent: Exclude<StartingEquipmentRenderIntent, "search" | "facet" | "window">
   ): void {
+    // A newer request can invalidate a still-preparing view. Include all affected
+    // parts when cart edits and filter/preview changes overlap.
+    if (
+      this.#pendingEquipmentCartStepId === stepId ||
+      (intent === "cart" && this.#equipmentSearchScheduler.viewRevision !== this.#equipmentRenderSession?.viewRevision)
+    ) {
+      intent = "quantity";
+    }
+    if (intent === "cart" || intent === "quantity") this.#pendingEquipmentCartStepId = stepId;
     this.#cancelEquipmentResultWindowRequests(stepId);
     this.#equipmentSearchScheduler.invalidateView();
     const request: StartingEquipmentRenderRequest = {
@@ -2224,8 +2245,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   async #executeStartingEquipmentCommand(
     stepId: string,
     command: StartingEquipmentCommand,
-    partialIntent?: Extract<StartingEquipmentRenderIntent, "quantity" | "recipe">
+    partialIntent?: Extract<StartingEquipmentRenderIntent, "cart" | "quantity" | "recipe">
   ): Promise<void> {
+    partialIntent ??= startingEquipmentCartIntent(this.#requireDraft(), command);
     const partialWasSafe = partialIntent
       ? canUseStartingEquipmentCommandPartial(this.#requireDraft(), partialIntent)
       : false;
@@ -2280,7 +2302,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   async #addStartingEquipmentItem(
     stepId: string,
     sourceUuid: string,
-    funding: { readonly lane: "currency" } | { readonly lane: "allowance"; readonly allowanceId: string }
+    funding: { readonly lane: "currency" } | { readonly lane: "allowance"; readonly allowanceId: string },
+    quickAddPriceCopper?: number
   ): Promise<void> {
     try {
       const plan = this.#cachedRenderPlan;
@@ -2295,17 +2318,28 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         sourceUuid,
         funding,
       });
-      const focusLineId =
-        findCurrencyCartAggregationTargets(this.#requireDraft().acquisition?.lines ?? [], line)[0]?.lineId ??
-        line.lineId;
-      this.#pendingEquipmentFocusIds = [
-        equipmentLineFocusId(focusLineId),
-        ...(this.#pendingEquipmentFocusIds ?? []),
-        STARTING_EQUIPMENT_REVIEW_FOCUS_ID,
-      ];
+      if (quickAddPriceCopper !== undefined) {
+        if (
+          line.sourceUuid !== sourceUuid ||
+          !canCommitEquipmentQuickAdd(this.#requireDraft(), line, quickAddPriceCopper)
+        ) {
+          throw new StartingEquipmentCommandBlockedError(
+            localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged")
+          );
+        }
+      } else {
+        const focusLineId =
+          findCurrencyCartAggregationTargets(this.#requireDraft().acquisition?.lines ?? [], line)[0]?.lineId ??
+          line.lineId;
+        this.#pendingEquipmentFocusIds = [
+          equipmentLineFocusId(focusLineId),
+          ...(this.#pendingEquipmentFocusIds ?? []),
+          STARTING_EQUIPMENT_REVIEW_FOCUS_ID,
+        ];
+      }
       await this.#executeStartingEquipmentCommand(stepId, { type: "add-line", line });
     } catch (error) {
-      if (error instanceof ConfiguredItemHandoffRequiredError) {
+      if (error instanceof ConfiguredItemHandoffRequiredError && quickAddPriceCopper === undefined) {
         this.#pendingEquipmentFocusIds = ["starting-equipment-handoff"];
         await this.#executeStartingEquipmentCommand(stepId, {
           type: "enter-configured-item-handoff",
@@ -2313,10 +2347,16 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         });
         return;
       }
-      reportUnexpectedStartingEquipmentError(error, { operation: "add-item", stepId });
+      const failure =
+        error instanceof ConfiguredItemHandoffRequiredError
+          ? new StartingEquipmentCommandBlockedError(
+              localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.QuickAddChanged")
+            )
+          : error;
+      reportUnexpectedStartingEquipmentError(failure, { operation: "add-item", stepId });
       const message = localizeStartingEquipmentError(
         localizeAcquisition,
-        error,
+        failure,
         "wayfinder-pf2e.StartingEquipment.Errors.Add"
       );
       this.#setStartingEquipmentFailure(message);
@@ -2674,7 +2714,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     });
     this.#resetEquipmentResultWindow(stepId);
     this.#equipmentScheduledRenderIntent = "facet";
-    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "");
+    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "", "immediate");
   }
 
   #setStartingEquipmentLevelRange(stepId: string, minimum: number, maximum: number): void {
@@ -2682,7 +2722,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#equipmentFiltersByStepId.set(stepId, { ...current, level: [`${minimum}:${maximum}`] });
     this.#resetEquipmentResultWindow(stepId);
     this.#equipmentScheduledRenderIntent = "facet";
-    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "");
+    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "", "immediate");
   }
 
   #clearStartingEquipmentFilters(stepId: string): void {
@@ -2703,7 +2743,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
     this.#cancelEquipmentResultWindowRequests(stepId);
     this.#equipmentScheduledRenderIntent = "facet";
-    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "");
+    this.#equipmentSearchScheduler.schedule(stepId, this.#equipmentSearchByStepId.get(stepId) ?? "", "immediate");
   }
 
   #restoreEquipmentSourceSearchFocus(root: HTMLElement): void {
@@ -4327,6 +4367,7 @@ function isStartingEquipmentRenderIntent(value: unknown): value is StartingEquip
     value === "facet" ||
     value === "window" ||
     value === "preview" ||
+    value === "cart" ||
     value === "quantity" ||
     value === "recipe"
   );

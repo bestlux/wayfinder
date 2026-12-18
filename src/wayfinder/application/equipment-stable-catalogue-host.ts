@@ -6,6 +6,7 @@ import {
 
 export interface EquipmentStableCatalogueHostOptions {
   readonly onPreview?: EquipmentStableCatalogueOptions["onPreview"];
+  readonly onQuickAdd?: EquipmentStableCatalogueOptions["onQuickAdd"];
 }
 
 export interface EquipmentStableCatalogueHostUpdate {
@@ -30,11 +31,11 @@ interface MountedEquipmentStableCatalogue {
  * is detected by DOM identity and disposes the obsolete controller exactly once.
  */
 export class EquipmentStableCatalogueHost {
-  readonly #onPreview: EquipmentStableCatalogueHostOptions["onPreview"];
+  readonly #options: EquipmentStableCatalogueHostOptions;
   #mounted: MountedEquipmentStableCatalogue | null = null;
 
   constructor(options: EquipmentStableCatalogueHostOptions = {}) {
-    this.#onPreview = options.onPreview;
+    this.#options = options;
   }
 
   update(update: EquipmentStableCatalogueHostUpdate): boolean {
@@ -61,7 +62,8 @@ export class EquipmentStableCatalogueHost {
         canvas,
         previousPageButton: host.querySelector<HTMLButtonElement>("[data-equipment-stable-page='previous']"),
         nextPageButton: host.querySelector<HTMLButtonElement>("[data-equipment-stable-page='next']"),
-        onPreview: this.#onPreview,
+        onPreview: this.#options.onPreview,
+        onQuickAdd: this.#options.onQuickAdd,
       });
       this.#mounted = { host, viewport, canvas, controller };
     }

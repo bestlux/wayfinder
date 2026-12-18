@@ -416,13 +416,16 @@ function isReviewedWandDamageChoice(step) {
         new Set(choice.options.map((option) => option.value)).size === 3 &&
         sameMembers(choice.options.map((option) => option.value), ["cold", "electricity", "fire"]));
 }
-export async function toggleSpellChoiceSelection(state, step, rawValue, deps) {
+export async function setSpellChoiceSelection(state, step, rawValue, intent, deps) {
     if (!step || step.kind !== "spell-choice") {
         return NOOP_RESULT;
     }
     const current = state.draft.spellChoices[step.slotId] ?? [];
     const existingIndex = current.findIndex((entry) => `${entry.packId}:${entry.documentId}` === rawValue);
-    if (existingIndex !== -1) {
+    // Several controls can still show the same intent while earlier clicks settle.
+    if (intent === "remove") {
+        if (existingIndex === -1)
+            return NOOP_RESULT;
         current.splice(existingIndex, 1);
         if (current.length === 0) {
             delete state.draft.spellChoices[step.slotId];
@@ -430,6 +433,8 @@ export async function toggleSpellChoiceSelection(state, step, rawValue, deps) {
         state.recentlyInvalidatedStepIds.delete(step.slotId);
         return changedResult({ shouldRender: true });
     }
+    if (existingIndex !== -1)
+        return NOOP_RESULT;
     const selection = await deps.resolveSelection(rawValue, step);
     if (!selection) {
         return NOOP_RESULT;

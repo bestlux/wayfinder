@@ -87,6 +87,7 @@ export function parseWayfinderAction(element) {
         }
         case "previous-step":
         case "next-step":
+            return element.dataset.stepId ? { type: action, stepId: element.dataset.stepId } : null;
         case "target-up":
         case "target-down":
         case "save-draft":
@@ -103,10 +104,15 @@ export function parseWayfinderAction(element) {
         case "select-singleton-choice":
         case "select-class-archetype":
         case "select-class-choice":
-        case "toggle-spell-choice":
             return element.dataset.stepId && element.dataset.value
                 ? { type: action, stepId: element.dataset.stepId, value: element.dataset.value }
                 : null;
+        case "toggle-spell-choice": {
+            const { stepId, value, spellIntent } = element.dataset;
+            return stepId && value && (spellIntent === "add" || spellIntent === "remove")
+                ? { type: action, stepId, value, intent: spellIntent }
+                : null;
+        }
         case "toggle-picker-filter-menu":
             return element.dataset.stepId && element.dataset.filterKind
                 ? {
@@ -301,6 +307,37 @@ export function parseWayfinderAction(element) {
             return element.dataset.stepId ? { type: action, stepId: element.dataset.stepId } : null;
         default:
             return null;
+    }
+}
+const pendingControls = new WeakMap();
+export function isPendingChoice(control, action) {
+    if (!pendingControls.has(control))
+        return false;
+    switch (action.type) {
+        case "select-option":
+        case "select-singleton-choice":
+        case "select-class-archetype":
+        case "select-class-choice":
+        case "toggle-language-choice":
+        case "toggle-spell-choice":
+            return true;
+        default:
+            return false;
+    }
+}
+/** Keep keyboard focus and show immediate feedback while a control's command is queued. */
+export async function showPendingAction(control, command) {
+    pendingControls.set(control, command);
+    control.setAttribute("aria-busy", "true");
+    try {
+        await command;
+    }
+    finally {
+        // Repeatable actions such as quantity increments can have more work queued.
+        if (pendingControls.get(control) === command) {
+            pendingControls.delete(control);
+            control.removeAttribute("aria-busy");
+        }
     }
 }
 export function isDraftMutationAction(action) {

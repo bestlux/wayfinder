@@ -89,15 +89,26 @@ describe("wayfinder actions", () => {
       parseWayfinderAction({
         dataset: {
           wayfinderAction: "toggle-spell-choice",
+          spellIntent: "remove",
           stepId: "spell-choice-wizard-spellbook-level-3",
           value: "pf2e.spells-srd:dispel-magic",
         },
       } as any)
     ).toEqual({
       type: "toggle-spell-choice",
+      intent: "remove",
       stepId: "spell-choice-wizard-spellbook-level-3",
       value: "pf2e.spells-srd:dispel-magic",
     });
+  });
+
+  it("requires an explicit add or remove intent on spell actions", () => {
+    const dataset = { wayfinderAction: "toggle-spell-choice", stepId: "step", value: "pack:spell" };
+    const parse = (spellIntent?: string) =>
+      parseWayfinderAction({ dataset: { ...dataset, spellIntent } } as unknown as HTMLElement);
+    expect(parse()).toBeNull();
+    expect(parse("toggle")).toBeNull();
+    expect(parse("add")).toEqual({ type: "toggle-spell-choice", stepId: "step", value: "pack:spell", intent: "add" });
   });
 
   it("parses the spell rarity access toggle", () => {

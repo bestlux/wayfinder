@@ -2,11 +2,54 @@ import { describe, expect, it } from "vitest";
 import {
   bindWayfinderInteractions,
   isDraftMutationAction,
+  isPendingChoice,
   parseWayfinderAction,
   scrollActiveStepIntoView,
+  showPendingAction,
 } from "../src/wayfinder/actions";
 
 describe("Wayfinder actions", () => {
+  it("pins navigation to the step displayed by the clicked control", () => {
+    for (const wayfinderAction of ["previous-step", "next-step"]) {
+      const dataset = { wayfinderAction, stepId: "cantrips" };
+      expect(parseWayfinderAction({ dataset } as unknown as HTMLElement)).toEqual({
+        type: wayfinderAction,
+        stepId: "cantrips",
+      });
+    }
+  });
+
+  it("marks pending choices immediately and keeps separate controls available", async () => {
+    const attributes = new Map<string, string>();
+    const control = {
+      setAttribute: (name: string, value: string) => attributes.set(name, value),
+      removeAttribute: (name: string) => attributes.delete(name),
+    } as unknown as HTMLElement;
+    const action = { type: "select-option", stepId: "ancestry", value: "human" } as const;
+    const first = showPendingAction(control, Promise.resolve());
+    expect(attributes.get("aria-busy")).toBe("true");
+    expect(isPendingChoice(control, action)).toBe(true);
+    expect(isPendingChoice({} as HTMLElement, action)).toBe(false);
+    expect(isPendingChoice(control, { type: "target-up" })).toBe(false);
+    await first;
+    expect(attributes.has("aria-busy")).toBe(false);
+    expect(isPendingChoice(control, action)).toBe(false);
+
+    const second = showPendingAction(control, Promise.resolve());
+    let fail!: () => void;
+    const third = showPendingAction(
+      control,
+      new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new Error("failed"));
+      })
+    );
+    await second;
+    expect(attributes.get("aria-busy")).toBe("true");
+    fail();
+    await expect(third).rejects.toThrow("failed");
+    expect(attributes.has("aria-busy")).toBe(false);
+  });
+
   it("parses trait filters as view-only actions and rejects invalid modes", () => {
     const element = {
       dataset: {

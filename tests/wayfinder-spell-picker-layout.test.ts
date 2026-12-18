@@ -31,6 +31,9 @@ describe("wayfinder spell picker layout", () => {
       /\.spell-selected-list\s*\{[^}]*max-height:\s*4\.2rem;[^}]*overflow:\s*auto;[^}]*overscroll-behavior:\s*contain;/s
     );
     expect(spellTemplate).toContain('data-wayfinder-action="toggle-spell-choice"');
+    expect(spellTemplate).toContain('data-spell-intent="remove"');
+    expect(spellResultsTemplate).toContain('data-spell-intent="{{#if selected}}remove{{else}}add{{/if}}"');
+    expect(spellResultsTemplate).toContain('aria-label="{{#if selected}}Remove{{else}}Add{{/if}} {{name}}"');
     expect(spellTemplate).toContain('aria-label="Remove {{name}}"');
   });
 

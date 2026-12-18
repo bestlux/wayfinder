@@ -135,10 +135,10 @@
             </div>
 
             <div class="step-nav-controls">
-              <button type="button" class="nav-btn" data-wayfinder-action="previous-step" {{#unless canGoPrevious}}disabled{{/unless}} aria-label="Previous step">
+              <button type="button" class="nav-btn" data-wayfinder-action="previous-step" data-step-id="{{activePane.stepId}}" {{#unless canGoPrevious}}disabled{{/unless}} aria-label="Previous step">
                 <i class="fa-solid fa-chevron-left"></i>
               </button>
-              <button type="button" class="nav-btn" data-wayfinder-action="next-step" {{#unless canGoNext}}disabled{{/unless}} aria-label="Next step">
+              <button type="button" class="nav-btn" data-wayfinder-action="next-step" data-step-id="{{activePane.stepId}}" {{#unless canGoNext}}disabled{{/unless}} aria-label="Next step">
                 <i class="fa-solid fa-chevron-right"></i>
               </button>
             </div>

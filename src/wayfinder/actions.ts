@@ -3,8 +3,8 @@ import type { AbilityKey, PickerFilterKind, PickerFilterMenuKind } from "../type
 export type WayfinderAction =
   | { type: "select-step"; stepId: string; focusId?: string }
   | { type: "toggle-rail-level"; level: number; expanded: boolean }
-  | { type: "previous-step" }
-  | { type: "next-step" }
+  | { type: "previous-step"; stepId: string }
+  | { type: "next-step"; stepId: string }
   | { type: "preview-option"; stepId: string; value: string }
   | { type: "select-option"; stepId: string; value: string }
   | { type: "toggle-picker-filter-menu"; stepId: string; filterKind: PickerFilterMenuKind }
@@ -30,7 +30,7 @@ export type WayfinderAction =
   | { type: "select-singleton-choice"; stepId: string; value: string }
   | { type: "select-class-archetype"; stepId: string; value: string }
   | { type: "select-class-choice"; stepId: string; value: string }
-  | { type: "toggle-spell-choice"; stepId: string; value: string }
+  | { type: "toggle-spell-choice"; stepId: string; value: string; intent: "add" | "remove" }
   | { type: "toggle-spell-rarity-access"; stepId: string }
   | { type: "remove-spell-rarity-attestation"; stepId: string }
   | { type: "initialize-starting-equipment"; stepId: string; selectedRecipe?: "permanent-items" | "lump-sum" }
@@ -208,6 +208,7 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
     }
     case "previous-step":
     case "next-step":
+      return element.dataset.stepId ? { type: action, stepId: element.dataset.stepId } : null;
     case "target-up":
     case "target-down":
     case "save-draft":
@@ -224,10 +225,15 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
     case "select-singleton-choice":
     case "select-class-archetype":
     case "select-class-choice":
-    case "toggle-spell-choice":
       return element.dataset.stepId && element.dataset.value
         ? { type: action, stepId: element.dataset.stepId, value: element.dataset.value }
         : null;
+    case "toggle-spell-choice": {
+      const { stepId, value, spellIntent } = element.dataset;
+      return stepId && value && (spellIntent === "add" || spellIntent === "remove")
+        ? { type: action, stepId, value, intent: spellIntent }
+        : null;
+    }
     case "toggle-picker-filter-menu":
       return element.dataset.stepId && element.dataset.filterKind
         ? {
@@ -421,6 +427,38 @@ export function parseWayfinderAction(element: HTMLElement | null): WayfinderActi
       return element.dataset.stepId ? { type: action, stepId: element.dataset.stepId } : null;
     default:
       return null;
+  }
+}
+
+const pendingControls = new WeakMap<HTMLElement, Promise<void>>();
+
+export function isPendingChoice(control: HTMLElement, action: WayfinderAction): boolean {
+  if (!pendingControls.has(control)) return false;
+  switch (action.type) {
+    case "select-option":
+    case "select-singleton-choice":
+    case "select-class-archetype":
+    case "select-class-choice":
+    case "toggle-language-choice":
+    case "toggle-spell-choice":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Keep keyboard focus and show immediate feedback while a control's command is queued. */
+export async function showPendingAction(control: HTMLElement, command: Promise<void>): Promise<void> {
+  pendingControls.set(control, command);
+  control.setAttribute("aria-busy", "true");
+  try {
+    await command;
+  } finally {
+    // Repeatable actions such as quantity increments can have more work queued.
+    if (pendingControls.get(control) === command) {
+      pendingControls.delete(control);
+      control.removeAttribute("aria-busy");
+    }
   }
 }
 

@@ -44,8 +44,10 @@ import type {
 import {
   bindWayfinderInteractions,
   isDraftMutationAction,
+  isPendingChoice,
   parseWayfinderAction,
   scrollActiveStepIntoView,
+  showPendingAction,
   type WayfinderAction,
 } from "./actions.js";
 import {
@@ -172,8 +174,8 @@ import {
   selectClassArchetypeValue,
   selectClassChoiceValue,
   selectSingletonChoiceValue,
+  setSpellChoiceSelection,
   toggleLanguageChoiceValue,
-  toggleSpellChoiceSelection,
 } from "./application/selection-command-service.js";
 import { createSelectionInvalidationService } from "./application/selection-invalidation-service.js";
 import { isSelectionMaterializedOnActor } from "./application/selection-materialization-service.js";
@@ -206,6 +208,7 @@ import {
   startingEquipmentRenderIdentity,
 } from "./application/starting-equipment-render-session.js";
 import { getStartingEquipmentUiAdapter } from "./application/starting-equipment-ui-adapter.js";
+import { StepNavigation, type StepOrigin } from "./application/step-navigation.js";
 import {
   buildDraftSaveView,
   buildWayfinderContext,
@@ -415,6 +418,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   actor: WayfinderActorLike;
   #draft: DraftState | null = null;
   #activeStepId: string | null = null;
+  #navigation = new StepNavigation({
+    activeStepId: () => this.#activeStepId,
+    buildPlan: () => this.#buildPlan(),
+    activate: (stepId) => {
+      this.#activeStepId = stepId;
+    },
+  });
   #searchByStepId = new Map<string, string>();
   #pickerFiltersByStepId = new Map<string, PickerFilterState>();
   #pickerTraitSearch = new PickerTraitSearch();
@@ -1237,15 +1247,16 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #onActionClick = async (event: Event): Promise<void> => {
     const target = event.currentTarget as HTMLElement | null;
     const action = parseWayfinderAction(target);
-    if (!action) {
+    if (!action || !target) {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
+    if (isPendingChoice(target, action)) return;
     if (action.type === "toggle-rail-level") {
-      const details = target?.closest("details");
-      if (details && target && target.getAttribute("aria-disabled") !== "true") {
+      const details = target.closest("details");
+      if (details && target.getAttribute("aria-disabled") !== "true") {
         this.#railLevelDisclosureState = setRailLevelExpansionOverride(
           this.#railLevelDisclosureState,
           action.level,
@@ -1257,7 +1268,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
     this.#rememberInteractiveState();
-    if (target?.dataset.wayfinderFocusId?.startsWith("picker-")) {
+    if (target.dataset.wayfinderFocusId?.startsWith("picker-")) {
       this.#pendingControlFocusId = target.dataset.wayfinderFocusId;
     }
     if (!isStartingEquipmentViewOnlyAction(action)) {
@@ -1280,11 +1291,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
 
+    const origin = this.#navigation.capture("stepId" in action ? action.stepId : null);
     if (isDraftMutationAction(action)) {
       const queued = this.#semanticCommands.enqueue(async () => {
         const before = draftFingerprint(this.#draft);
         try {
-          await this.#dispatchAction(action);
+          await this.#dispatchAction(action, origin);
         } finally {
           if (draftFingerprint(this.#draft) !== before) {
             this.#draftDidChange();
@@ -1292,7 +1304,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
       });
       if (queued !== null) {
-        await queued;
+        await showPendingAction(target, queued);
       }
       return;
     }
@@ -1352,23 +1364,30 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
 
-    await this.#dispatchAction(action);
+    const dispatched = this.#dispatchAction(action, origin);
+    if (action.type === "previous-step" || action.type === "next-step") {
+      await showPendingAction(target, dispatched);
+    } else {
+      await dispatched;
+    }
   };
 
-  async #dispatchAction(action: WayfinderAction): Promise<void> {
+  async #dispatchAction(action: WayfinderAction, origin: StepOrigin): Promise<void> {
+    let selection: SelectionCommandResult | null = null;
     switch (action.type) {
       case "select-step":
-        this.#activeStepId = action.stepId;
+        this.#navigation.select(action.stepId);
         this.#pendingStepFocusId = action.stepId;
         this.#pendingControlFocusId = action.focusId ?? null;
         this.#pendingActiveStepVisibility = Boolean(action.focusId);
         this.render(false);
         break;
       case "previous-step":
-        await this.#moveStep(-1);
-        break;
       case "next-step":
-        await this.#moveStep(1);
+        if (await this.#navigation.arrow(action.stepId, action.type === "next-step" ? 1 : -1)) {
+          this.#pendingActiveStepVisibility = true;
+          this.render(false);
+        }
         break;
       case "preview-option": {
         const prepared = this.#pickerRenderSession;
@@ -1390,7 +1409,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         break;
       }
       case "select-option":
-        await this.#chooseOption(action.stepId, action.value);
+        selection = await this.#chooseOption(action.stepId, action.value);
         break;
       case "toggle-picker-filter-menu":
         this.#togglePickerFilterMenu(action.stepId, action.filterKind);
@@ -1441,19 +1460,19 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         await this.#setTrainingLore(action.stepId, action.key, action.value);
         break;
       case "toggle-language-choice":
-        await this.#toggleLanguageChoice(action.stepId, action.value);
+        selection = await this.#toggleLanguageChoice(action.stepId, action.value);
         break;
       case "select-singleton-choice":
-        await this.#selectSingletonChoice(action.stepId, action.value);
+        selection = await this.#selectSingletonChoice(action.stepId, action.value);
         break;
       case "select-class-archetype":
-        await this.#selectClassArchetype(action.stepId, action.value);
+        selection = await this.#selectClassArchetype(action.stepId, action.value);
         break;
       case "select-class-choice":
-        await this.#selectClassChoice(action.stepId, action.value);
+        selection = await this.#selectClassChoice(action.stepId, action.value);
         break;
       case "toggle-spell-choice":
-        await this.#toggleSpellChoice(action.stepId, action.value);
+        selection = await this.#setSpellChoice(action.stepId, action.value, action.intent);
         break;
       case "toggle-spell-rarity-access":
         await this.#toggleSpellRarityAccess(action.stepId);
@@ -1643,6 +1662,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       case "clear-draft":
         break;
     }
+    if (selection) await this.#finalizeSelectionCommand(selection, origin);
   }
 
   #onSearchInput = (event: Event): void => {
@@ -2625,7 +2645,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#pendingEquipmentSourceSearchFocus = null;
   }
 
-  async #chooseOption(stepId: string, rawValue: string): Promise<void> {
+  async #chooseOption(stepId: string, rawValue: string): Promise<SelectionCommandResult | null> {
     this.#statusNote = null;
     const snapshot = inspectActor(this.actor);
     const draft = this.#requireDraft();
@@ -2633,10 +2653,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     const invalidation = this.#selectionInvalidationService(draft);
     const step = plan.steps.find((entry) => entry.id === stepId);
     if (!step) {
-      return;
+      return null;
     }
 
-    const result = await chooseSelectionOption(this.#selectionCommandState(draft), step, rawValue, {
+    return chooseSelectionOption(this.#selectionCommandState(draft), step, rawValue, {
       resolveSelection: async (value, selectionStep) => {
         const optionContext = await buildOptionContext({
           draft,
@@ -2691,7 +2711,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       resetBackgroundBoostDraft: () => this.#resetBackgroundBoostDraft(),
       resetClassBoostDraft: () => this.#resetClassBoostDraft(),
     });
-    await this.#finalizeSelectionCommand(result);
   }
 
   #rememberInteractiveState(searchInput?: HTMLInputElement | null): void {
@@ -2763,27 +2782,25 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
   }
 
-  async #selectSingletonChoice(stepId: string, value: string): Promise<void> {
+  async #selectSingletonChoice(stepId: string, value: string): Promise<SelectionCommandResult> {
     this.#statusNote = null;
     const step = await this.#findPlanStepBySlotId(stepId);
-    const result = await selectSingletonChoiceValue(this.#selectionCommandState(), step ?? null, value, {
+    return selectSingletonChoiceValue(this.#selectionCommandState(), step ?? null, value, {
       buildPlan: () => this.#buildPlan(),
     });
-    await this.#finalizeSelectionCommand(result);
   }
 
-  async #toggleLanguageChoice(stepId: string, value: string): Promise<void> {
+  async #toggleLanguageChoice(stepId: string, value: string): Promise<SelectionCommandResult> {
     this.#statusNote = null;
     const step = await this.#findPlanStepBySlotId(stepId);
-    const result = await toggleLanguageChoiceValue(this.#selectionCommandState(), step ?? null, value);
-    await this.#finalizeSelectionCommand(result);
+    return toggleLanguageChoiceValue(this.#selectionCommandState(), step ?? null, value);
   }
 
-  async #selectClassChoice(stepId: string, value: string): Promise<void> {
+  async #selectClassChoice(stepId: string, value: string): Promise<SelectionCommandResult> {
     this.#statusNote = null;
     const invalidation = this.#selectionInvalidationService();
     const step = await this.#findPlanStepBySlotId(stepId);
-    const result = await selectClassChoiceValue(this.#selectionCommandState(), step ?? null, value, {
+    return selectClassChoiceValue(this.#selectionCommandState(), step ?? null, value, {
       invalidateSelectionsByPrefix: invalidation.invalidateSelectionsByPrefix,
       invalidateBranchSelectionsByDependency: invalidation.invalidateBranchSelectionsByDependency,
       invalidateClassChoicesBySourceChoice: invalidation.invalidateClassChoicesBySourceChoice,
@@ -2791,29 +2808,27 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       invalidateFlagChoicesBySource: invalidation.invalidateFlagChoicesBySource,
       invalidateSpellChoicesByDependency: invalidation.invalidateSpellChoicesByDependency,
     });
-    await this.#finalizeSelectionCommand(result);
   }
 
-  async #selectClassArchetype(stepId: string, value: string): Promise<void> {
+  async #selectClassArchetype(stepId: string, value: string): Promise<SelectionCommandResult> {
     this.#statusNote = null;
     const invalidation = this.#selectionInvalidationService();
     const step = await this.#findPlanStepBySlotId(stepId);
-    const result = await selectClassArchetypeValue(this.#selectionCommandState(), step ?? null, value, {
+    return selectClassArchetypeValue(this.#selectionCommandState(), step ?? null, value, {
       invalidateSelection: invalidation.invalidateSelection,
       invalidateSelectionsByPrefix: invalidation.invalidateSelectionsByPrefix,
       invalidateGrantSelectionsBySource: invalidation.invalidateGrantSelectionsBySource,
       invalidateFlagChoicesBySource: invalidation.invalidateFlagChoicesBySource,
     });
-    await this.#finalizeSelectionCommand(result);
   }
 
-  async #toggleSpellChoice(stepId: string, rawValue: string): Promise<void> {
+  async #setSpellChoice(stepId: string, rawValue: string, intent: "add" | "remove"): Promise<SelectionCommandResult> {
     this.#statusNote = null;
     const draft = this.#requireDraft();
     const snapshot = inspectActor(this.actor);
     const plan = await this.#buildPlan(snapshot, draft);
     const step = plan.steps.find((entry) => entry.id === stepId) ?? null;
-    const result = await toggleSpellChoiceSelection(this.#selectionCommandState(draft), step ?? null, rawValue, {
+    return setSpellChoiceSelection(this.#selectionCommandState(draft), step ?? null, rawValue, intent, {
       resolveSelection: async (value, selectionStep) => {
         const optionContext = await buildOptionContext({
           draft,
@@ -2859,7 +2874,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return spellStep?.kind === "spell-choice" ? spellStep.spellChoice.destination.key : null;
       },
     });
-    await this.#finalizeSelectionCommand(result);
   }
 
   async #toggleSpellRarityAccess(stepId: string): Promise<void> {
@@ -3057,23 +3071,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     return listActorItems(this.actor).find(isWizardArcaneSchoolItem) ?? null;
   }
 
-  async #moveStep(delta: number): Promise<void> {
-    const snapshot = inspectActor(this.actor);
-    const plan = await this.#buildPlan(snapshot, this.#requireDraft());
-    const currentIndex = plan.steps.findIndex((step) => step.id === this.#activeStepId);
-    if (currentIndex === -1) {
-      return;
-    }
-
-    const nextIndex = Math.min(plan.steps.length - 1, Math.max(0, currentIndex + delta));
-    const nextStepId = plan.steps[nextIndex]?.id;
-    if (nextStepId && nextStepId !== this.#activeStepId) {
-      this.#activeStepId = nextStepId;
-      this.#pendingActiveStepVisibility = true;
-    }
-    this.render(false);
-  }
-
   #selectionInvalidationService(draft = this.#requireDraft()) {
     return createSelectionInvalidationService(
       {
@@ -3146,7 +3143,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     };
   }
 
-  async #finalizeSelectionCommand(result: SelectionCommandResult): Promise<void> {
+  async #finalizeSelectionCommand(result: SelectionCommandResult, origin: StepOrigin): Promise<void> {
     if (result.kind === "warning") {
       if (result.warning === "duplicate-selection") {
         ui.notifications.warn(game.i18n.localize("wayfinder-pf2e.Notifications.DuplicateSelections"));
@@ -3163,7 +3160,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = result.statusNote;
     await this.#syncDependentChoicesAfterBuildChange();
     if (result.shouldAdvance) {
-      await this.#moveStep(1);
+      if (await this.#navigation.advance(origin)) this.#pendingActiveStepVisibility = true;
+      this.render(false);
       return;
     }
 

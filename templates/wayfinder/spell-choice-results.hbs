@@ -28,8 +28,8 @@
             </span>
           </button>
 
-          <button type="button" class="option-select{{#if selected}} is-selected{{/if}}" data-wayfinder-action="toggle-spell-choice" data-step-id="{{../activePane.stepId}}" data-value="{{value}}">
-            {{#if selected}}<i class="fa-solid fa-check"></i> Added{{else}}Add{{/if}}
+          <button type="button" class="option-select{{#if selected}} is-selected{{/if}}" data-wayfinder-action="toggle-spell-choice" data-step-id="{{../activePane.stepId}}" data-value="{{value}}" data-spell-intent="{{#if selected}}remove{{else}}add{{/if}}" aria-label="{{#if selected}}Remove{{else}}Add{{/if}} {{name}}">
+            {{#if selected}}Remove{{else}}Add{{/if}}
           </button>
         </article>
       {{/each}}

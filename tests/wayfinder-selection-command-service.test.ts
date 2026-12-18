@@ -7,9 +7,10 @@ import {
   selectClassArchetypeValue,
   selectClassChoiceValue,
   selectSingletonChoiceValue,
+  setSpellChoiceSelection,
   toggleLanguageChoiceValue,
-  toggleSpellChoiceSelection,
 } from "../src/wayfinder/application/selection-command-service";
+import { SemanticCommandQueue } from "../src/wayfinder/application/semantic-command-queue";
 import { createPlannedClassGrant } from "../src/wayfinder/domain/class-grant-reconciliation";
 import { supportedPhysicalGrantRoute } from "../src/wayfinder/domain/physical-grant-route-registry";
 import { SLOT_IDS, SLOT_PREFIXES } from "../src/wayfinder/slot-ids";
@@ -1109,7 +1110,7 @@ describe("wayfinder selection command service", () => {
       },
     };
 
-    const result = await toggleSpellChoiceSelection(state, step, "test.pack:magic-missile", {
+    const result = await setSpellChoiceSelection(state, step, "test.pack:magic-missile", "add", {
       resolveSelection: async () =>
         selection("spell-choice-wizard-cantrip-level-1", "spell", "magic-missile", "Magic Missile"),
       selectionExistsOnActor: () => false,
@@ -1133,7 +1134,7 @@ describe("wayfinder selection command service", () => {
     const state = commandState(draft);
     const step = spellChoiceStep("spell-choice-palatine-occult", "palatine-detective-occult-innate", "occult");
 
-    const result = await toggleSpellChoiceSelection(state, step, "test.pack:guidance", {
+    const result = await setSpellChoiceSelection(state, step, "test.pack:guidance", "add", {
       resolveSelection: async () => selection(step.slotId, "spell", "guidance", "Guidance"),
       selectionExistsOnActor: () => false,
       destinationKeyForSlotId: () => "palatine-detective-divine-innate",
@@ -1143,6 +1144,34 @@ describe("wayfinder selection command service", () => {
     expect(draft.spellChoices[step.slotId]?.map((entry) => entry.documentId)).toEqual(["guidance"]);
   });
 
+  it("keeps repeated add and remove requests idempotent until the new buttons render", async () => {
+    const draft = createEmptyDraft(1);
+    const state = commandState(draft);
+    const step = spellChoiceStep("spell-choice-palatine-occult", "palatine-detective-occult-innate", "occult");
+    const queue = new SemanticCommandQueue();
+    const resolveSelection = vi.fn(async () => selection(step.slotId, "spell", "guidance", "Guidance"));
+    const request = (intent: "add" | "remove") =>
+      queue.enqueue(() =>
+        setSpellChoiceSelection(state, step, "test.pack:guidance", intent, {
+          resolveSelection,
+          selectionExistsOnActor: () => false,
+        })
+      );
+
+    expect(await Promise.all([request("add"), request("add")])).toMatchObject([
+      { kind: "changed", shouldAdvance: true },
+      { kind: "noop", shouldAdvance: false },
+    ]);
+    expect(draft.spellChoices[step.slotId]?.map((entry) => entry.documentId)).toEqual(["guidance"]);
+    expect(await Promise.all([request("remove"), request("remove")])).toMatchObject([
+      { kind: "changed", shouldAdvance: false },
+      { kind: "noop", shouldAdvance: false },
+    ]);
+    expect(draft.spellChoices[step.slotId]).toBeUndefined();
+    expect(resolveSelection).toHaveBeenCalledTimes(1);
+    expect(await request("add")).toMatchObject({ kind: "changed", shouldAdvance: true });
+  });
+
   it("removes a selected spell directly even when it is no longer in the option catalog", async () => {
     const draft = createEmptyDraft(1);
     const step = spellChoiceStep("spell-choice-palatine-occult", "palatine-detective-occult-innate", "occult");
@@ -1150,7 +1179,7 @@ describe("wayfinder selection command service", () => {
     const state = commandState(draft, { invalidatedSlotIds: [step.slotId] });
     let attemptedResolution = false;
 
-    const result = await toggleSpellChoiceSelection(state, step, "test.pack:guidance", {
+    const result = await setSpellChoiceSelection(state, step, "test.pack:guidance", "remove", {
       resolveSelection: async () => {
         attemptedResolution = true;
         return null;
@@ -1212,7 +1241,7 @@ describe("wayfinder selection command service", () => {
       },
     };
 
-    const result = await toggleSpellChoiceSelection(state, step, "test.pack:bless", {
+    const result = await setSpellChoiceSelection(state, step, "test.pack:bless", "add", {
       resolveSelection: async () => selection(step.slotId, "spell", "bless", "Bless"),
       selectionExistsOnActor: () => false,
     });
@@ -1233,7 +1262,7 @@ describe("wayfinder selection command service", () => {
     draft.spellChoices[step.slotId] = [selection(step.slotId, "spell", "guidance", "Guidance")];
     const state = commandState(draft);
 
-    const added = await toggleSpellChoiceSelection(state, step, "test.pack:bless", {
+    const added = await setSpellChoiceSelection(state, step, "test.pack:bless", "add", {
       resolveSelection: async () => selection(step.slotId, "spell", "bless", "Bless"),
       selectionExistsOnActor: () => false,
     });
@@ -1246,7 +1275,7 @@ describe("wayfinder selection command service", () => {
     });
     expect(draft.spellChoices[step.slotId]?.map((entry) => entry.documentId)).toEqual(["guidance", "bless"]);
 
-    const corrected = await toggleSpellChoiceSelection(state, step, "test.pack:bless", {
+    const corrected = await setSpellChoiceSelection(state, step, "test.pack:bless", "remove", {
       resolveSelection: async () => null,
       selectionExistsOnActor: () => false,
     });

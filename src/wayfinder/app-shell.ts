@@ -160,6 +160,7 @@ import {
 } from "./application/option-context-service.js";
 import { closePickerMenu, markPickerPreview, showPickerPreview } from "./application/picker-preview.js";
 import { derivePickerRenderSession, type PickerRenderSession } from "./application/picker-render-session.js";
+import { PickerResultListHost } from "./application/picker-result-list.js";
 import { type PickerSearchRequest, PickerSearchScheduler } from "./application/picker-search-scheduler.js";
 import { PickerTraitSearch } from "./application/picker-trait-search.js";
 import {
@@ -428,6 +429,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #searchByStepId = new Map<string, string>();
   #pickerFiltersByStepId = new Map<string, PickerFilterState>();
   #pickerTraitSearch = new PickerTraitSearch();
+  #pickerList = new PickerResultListHost();
   #openPickerFilterMenu: { stepId: string; filterKind: PickerFilterMenuKind } | null = null;
   #previewValueByStepId = new Map<string, string>();
   #scrollById = new Map<string, number>();
@@ -986,6 +988,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
 
+    this.#pickerList.captureFocus(content);
     super._replaceHTML(result, content, options);
   }
 
@@ -1022,6 +1025,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
           },
           this.#scrollById,
           null
+        );
+        this.#pickerList.mount(
+          root,
+          context.activePane,
+          this.#onActionClick,
+          this.#scrollById,
+          this.#pickerRenderSession?.session.previewValue
         );
         const focus = this.#pendingControlFocusId;
         if (focus?.startsWith("picker-")) {
@@ -1115,6 +1125,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#scrollById,
       this.#pendingSearchFocus
     ).pendingSearchFocus;
+    this.#pickerList.mount(
+      root,
+      context.activePane,
+      this.#onActionClick,
+      this.#scrollById,
+      context.pickerRenderSession?.previewValue
+    );
     const mountedRowSource = context.equipmentRenderSession
       ? startingEquipmentCatalogueRowSource(context.equipmentRenderSession.pane)
       : null;
@@ -1232,6 +1249,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   }
 
   #finalizeClosedState(): void {
+    this.#pickerList.dispose();
     this.#equipmentStableCatalogue.dispose();
     this.#pickerSearchScheduler.dispose();
     this.#equipmentSearchScheduler.dispose();

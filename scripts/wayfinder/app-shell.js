@@ -47,6 +47,7 @@ import { synchronizeNativeClassGrantAuthority } from "./application/native-class
 import { buildContextNote, buildOptionContext, resolveSelectionClassHasSpellcasting, resolveSelectionSlug, resolveSelectionTraits, } from "./application/option-context-service.js";
 import { closePickerMenu, markPickerPreview, showPickerPreview } from "./application/picker-preview.js";
 import { derivePickerRenderSession } from "./application/picker-render-session.js";
+import { PickerResultListHost } from "./application/picker-result-list.js";
 import { PickerSearchScheduler } from "./application/picker-search-scheduler.js";
 import { PickerTraitSearch } from "./application/picker-trait-search.js";
 import { emptyRailLevelDisclosureState, setRailLevelExpansionOverride, } from "./application/rail-level-disclosure-state.js";
@@ -121,6 +122,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     #searchByStepId = new Map();
     #pickerFiltersByStepId = new Map();
     #pickerTraitSearch = new PickerTraitSearch();
+    #pickerList = new PickerResultListHost();
     #openPickerFilterMenu = null;
     #previewValueByStepId = new Map();
     #scrollById = new Map();
@@ -569,6 +571,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             });
             return;
         }
+        this.#pickerList.captureFocus(content);
         super._replaceHTML(result, content, options);
     }
     async _onRender(context, options) {
@@ -601,6 +604,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                     onManualChange: this.#onManualChange,
                     onLoreInputChange: this.#onLoreInputChange,
                 }, this.#scrollById, null);
+                this.#pickerList.mount(root, context.activePane, this.#onActionClick, this.#scrollById, this.#pickerRenderSession?.session.previewValue);
                 const focus = this.#pendingControlFocusId;
                 if (focus?.startsWith("picker-")) {
                     this.#pendingControlFocusId = null;
@@ -674,6 +678,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             onManualChange: this.#onManualChange,
             onLoreInputChange: this.#onLoreInputChange,
         }, this.#scrollById, this.#pendingSearchFocus).pendingSearchFocus;
+        this.#pickerList.mount(root, context.activePane, this.#onActionClick, this.#scrollById, context.pickerRenderSession?.previewValue);
         const mountedRowSource = context.equipmentRenderSession
             ? startingEquipmentCatalogueRowSource(context.equipmentRenderSession.pane)
             : null;
@@ -782,6 +787,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
     }
     #finalizeClosedState() {
+        this.#pickerList.dispose();
         this.#equipmentStableCatalogue.dispose();
         this.#pickerSearchScheduler.dispose();
         this.#equipmentSearchScheduler.dispose();

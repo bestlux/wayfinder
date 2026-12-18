@@ -10,7 +10,9 @@
 >
   {{> "modules/wayfinder-pf2e/templates/wayfinder/picker-filter-bar.hbs"}}
 
-  {{#if activePane.options.length}}
+  {{#if (lookup activePane.options 40)}}
+    <div class="option-list" role="list" aria-label="{{activePane.title}}" data-wayfinder-virtual-list></div>
+  {{else if activePane.options.length}}
     <div class="option-list">
       {{#each activePane.options}}
         <article class="option-row{{#if previewing}} previewing{{/if}}{{#if selected}} selected{{/if}}">

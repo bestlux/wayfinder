@@ -46,14 +46,23 @@ export function advanceStartingEquipmentRenderSession(session, request, pane) {
     return { ...session, viewRevision: request.viewRevision, pane };
 }
 /**
- * A preview failure only replaces the detail part. Keep the last ready catalogue
+ * A preview or cart update does not replace the catalogue. Keep its last ready
  * session authoritative so the stable host is not reprojected from an error
  * pane's deliberately empty records and the selected row remains retryable.
  */
 export function commitStartingEquipmentRenderSession(current, prepared, request) {
-    if (request.intent === "preview" && prepared?.pane.catalogue.state !== "ready")
+    if ((request.intent === "preview" || request.intent === "cart") && prepared?.pane.catalogue.state !== "ready") {
         return current;
+    }
     return prepared;
+}
+/** Carry cancelled filter changes into a later preview and pending cart edits into any later update. */
+export function startingEquipmentPartialIntent(intent, pendingCart, pendingView) {
+    if (pendingCart || (intent === "cart" && pendingView))
+        return "quantity";
+    if (intent === "preview" && pendingView)
+        return "facet";
+    return intent;
 }
 export function startingEquipmentPartsForIntent(intent) {
     switch (intent) {

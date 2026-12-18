@@ -14,6 +14,7 @@ import {
   EQUIPMENT_STATUS_PART,
   type StartingEquipmentRenderRequest,
   startingEquipmentCartIntent,
+  startingEquipmentPartialIntent,
   startingEquipmentPartsForIntent,
   startingEquipmentRenderIdentity,
 } from "../src/wayfinder/application/starting-equipment-render-session";
@@ -82,7 +83,15 @@ describe("starting equipment render session", () => {
     ).toThrow(/another prepared session/i);
   });
 
-  it("keeps the last ready catalogue session when preview enrichment fails", () => {
+  it("includes cancelled catalogue and cart changes in a newer partial render", () => {
+    expect(startingEquipmentPartialIntent("preview", false, false)).toBe("preview");
+    expect(startingEquipmentPartialIntent("preview", false, true)).toBe("facet");
+    expect(startingEquipmentPartialIntent("preview", true, true)).toBe("quantity");
+    expect(startingEquipmentPartialIntent("cart", false, true)).toBe("quantity");
+    expect(startingEquipmentPartialIntent("cart", false, false)).toBe("cart");
+  });
+
+  it("keeps the last ready catalogue session when preview or cart enrichment fails", () => {
     const draft = reviewedDraft();
     const current = createStartingEquipmentRenderSession({
       identity: startingEquipmentRenderIdentity(draft, STEP.id, 2),
@@ -96,6 +105,13 @@ describe("starting equipment render session", () => {
       request({ intent: "preview", viewRevision: 4, sourceRevision: 2 }),
       pane([], "error")
     );
+    expect(
+      commitStartingEquipmentRenderSession(
+        current,
+        failedPreview,
+        request({ intent: "cart", viewRevision: 4, sourceRevision: 2 })
+      )
+    ).toBe(current);
 
     expect(
       commitStartingEquipmentRenderSession(

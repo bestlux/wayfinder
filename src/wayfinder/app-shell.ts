@@ -211,6 +211,7 @@ import {
   type StartingEquipmentRenderRequest,
   type StartingEquipmentRenderSession,
   startingEquipmentCartIntent,
+  startingEquipmentPartialIntent,
   startingEquipmentPartsForIntent,
   startingEquipmentRenderIdentity,
 } from "./application/starting-equipment-render-session.js";
@@ -1073,6 +1074,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
 
     if (context.wayfinderRenderScope === "equipment") {
+      const retryCatalogue =
+        context.equipmentRequest.intent === "cart" &&
+        context.equipmentRenderSession?.pane.catalogue.state === "error" &&
+        this.#canCommitStartingEquipmentRender(context.equipmentRequest);
       const committedSession = commitStartingEquipmentRenderSession(
         this.#equipmentRenderSession,
         context.equipmentRenderSession,
@@ -1126,6 +1131,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       }
       this.#pendingEquipmentFocusIds = null;
       this.#pendingSearchFocus = null;
+      // Cart-only parts cannot show diagnostics. Include the catalogue on one retry.
+      if (retryCatalogue) this.#renderStartingEquipmentPartial(context.equipmentRequest.stepId, "quantity");
       return;
     }
 
@@ -1858,16 +1865,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
 
   #renderStartingEquipmentPartial(
     stepId: string,
-    intent: Exclude<StartingEquipmentRenderIntent, "search" | "facet" | "window">
+    requested: Exclude<StartingEquipmentRenderIntent, "search" | "facet" | "window">
   ): void {
-    // A newer request can invalidate a still-preparing view. Include all affected
-    // parts when cart edits and filter/preview changes overlap.
-    if (
-      this.#pendingEquipmentCartStepId === stepId ||
-      (intent === "cart" && this.#equipmentSearchScheduler.viewRevision !== this.#equipmentRenderSession?.viewRevision)
-    ) {
-      intent = "quantity";
-    }
+    const intent = startingEquipmentPartialIntent(
+      requested,
+      this.#pendingEquipmentCartStepId === stepId,
+      this.#equipmentSearchScheduler.viewRevision !== this.#equipmentRenderSession?.viewRevision
+    );
     if (intent === "cart" || intent === "quantity") this.#pendingEquipmentCartStepId = stepId;
     this.#cancelEquipmentResultWindowRequests(stepId);
     this.#equipmentSearchScheduler.invalidateView();

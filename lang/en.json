@@ -59,6 +59,7 @@
       "DraftConflictChanged": "The draft changed during review. Your local edits are still here. Review the latest version again.",
       "DraftConflictLoaded": "Reloaded the character's saved draft.",
       "DraftConflictCleared": "Started a new draft from the character sheet.",
+      "DraftReloadRenderFailed": "Wayfinder reloaded the draft but couldn’t display it. Close and reopen Wayfinder.",
       "Apply": "Apply Changes",
       "ApplyConfirmTitle": "Apply Your Choices",
       "ApplyConfirmYes": "Apply",

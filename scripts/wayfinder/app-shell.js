@@ -72,6 +72,7 @@ import { acquisitionPolicyMaterialMatches, recordAcquisitionCurrencyConvergenceW
 import { manifestsDescribeSameOutcome } from "./domain/completed-acquisition-manifest.js";
 import { physicalGrantCoverageIssues, physicalGrantCoverageWarning, withPhysicalGrantCoverageReadiness, } from "./domain/physical-grant-coverage.js";
 import { evaluateWayfinderDraftReadiness, isTrainingStepCompleteFromDraft, WayfinderDraftNotReadyError, } from "./domain/step-evaluation.js";
+import { DraftControls } from "./draft-controls.js";
 import { hasDuplicateDraftSelection } from "./draft-decisions.js";
 import { buildAcquisitionReceiptViewModel } from "./panes/acquisition-receipt.js";
 import { buildBoostPane } from "./panes/boost-pane.js";
@@ -175,6 +176,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     #startingEquipmentErrorFocus = new StartingEquipmentErrorFocusCoordinator();
     #draftPersistence;
     #draftWriteGuard;
+    #draftControls = new DraftControls();
     #semanticCommands = new SemanticCommandQueue();
     #closePromise = null;
     #lastDraftSavePhase = "idle";
@@ -245,6 +247,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return `${MODULE_TITLE}: ${this.actor.name}`;
     }
     _configureRenderOptions(options) {
+        options.wayfinderDraftRevision = this.#draftControls.revision;
         if (!isPickerSearchRender(options)) {
             options.wayfinderPickerSourceRevision = this.#pickerSearchScheduler.invalidateSource();
             options.wayfinderPickerViewRevision = this.#pickerSearchScheduler.viewRevision;
@@ -539,6 +542,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         });
     }
     _replaceHTML(result, content, options) {
+        if (options.wayfinderDraftRevision !== this.#draftControls.revision) {
+            options.wayfinderSkippedReplacement = true;
+            return;
+        }
         const pickerRequest = pickerSearchRequest(options);
         if (pickerRequest) {
             if (!this.#canCommitPickerSearch(pickerRequest) || !hasPickerPartTargets(content, pickerRequest.stepId)) {
@@ -731,6 +738,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
         this.#pendingEquipmentFocusIds = null;
         _a.#openApps.add(this);
+        this.#draftControls.mounted(numericRenderOption(options.wayfinderDraftRevision));
         this.#patchDraftSaveStatus(this.#draftPersistence.state);
         if (options.wayfinderAcquisitionSmokeQuiescent) {
             acquisitionSmokeApplyFailureRenderedFor(this.actor);
@@ -814,6 +822,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
     #onActionClick = async (event) => {
         const target = event.currentTarget;
+        const revision = this.#draftControls.capture(target);
+        if (revision === null)
+            return;
         const action = parseWayfinderAction(target);
         if (!action || !target) {
             return;
@@ -856,6 +867,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         const origin = this.#navigation.capture("stepId" in action ? action.stepId : null);
         if (isDraftMutationAction(action)) {
             const queued = this.#semanticCommands.enqueue(async () => {
+                if (revision !== this.#draftControls.revision)
+                    return;
                 const before = draftFingerprint(this.#draft);
                 try {
                     await this.#dispatchAction(action, origin);
@@ -887,7 +900,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 return;
             try {
                 if (await review) {
-                    this.render({ wayfinderReloadedDraft: true });
+                    await this.#renderAdoptedDraft();
                     return;
                 }
             }
@@ -910,14 +923,22 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             return;
         }
         if (action.type === "save-draft" || action.type === "retry-draft-save") {
-            const queued = this.#semanticCommands.enqueue(() => action.type === "retry-draft-save" ? this.#retryDraftSave() : this.#saveDraft());
+            const queued = this.#semanticCommands.enqueue(async () => {
+                if (revision !== this.#draftControls.revision)
+                    return;
+                return action.type === "retry-draft-save" ? this.#retryDraftSave() : this.#saveDraft();
+            });
             if (queued !== null) {
                 await queued;
             }
             return;
         }
         if (action.type === "apply-draft") {
-            const apply = this.#semanticCommands.runBarrier(() => this.#applyDraft());
+            const apply = this.#semanticCommands.runBarrier(async () => {
+                if (revision !== this.#draftControls.revision)
+                    return false;
+                return this.#applyDraft();
+            });
             if (apply !== null) {
                 const applied = await apply;
                 if (applied) {
@@ -930,7 +951,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             return;
         }
         if (action.type === "clear-draft") {
-            const clear = this.#semanticCommands.runBarrier(() => this.#clearDraft());
+            const clear = this.#semanticCommands.runBarrier(async () => {
+                if (revision === this.#draftControls.revision)
+                    await this.#clearDraft();
+            });
             if (clear !== null) {
                 await clear;
                 this.render(false);
@@ -938,7 +962,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             return;
         }
         if (action.type === "import-existing-history") {
-            const queued = this.#semanticCommands.enqueue(() => this.#importExistingHistory());
+            const queued = this.#semanticCommands.enqueue(async () => {
+                if (revision === this.#draftControls.revision)
+                    await this.#importExistingHistory();
+            });
             if (queued !== null) {
                 await queued;
             }
@@ -1402,6 +1429,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     };
     #onManualChange = async (event) => {
         const input = event.currentTarget;
+        const revision = this.#draftControls.capture(input);
+        if (revision === null)
+            return;
         const stepId = input?.dataset.stepId;
         if (!stepId) {
             return;
@@ -1410,6 +1440,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             return;
         }
         const queued = this.#semanticCommands.enqueue(async () => {
+            if (revision !== this.#draftControls.revision)
+                return;
             this.#statusNote = null;
             this.#openPickerFilterMenu = null;
             if (setManualStepComplete(this.#draftAdjustmentState(), stepId, input.checked)) {
@@ -1426,6 +1458,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     };
     #onEquipmentQuantityCommit = async (event) => {
         const input = event.currentTarget;
+        const revision = this.#draftControls.capture(input);
+        if (revision === null)
+            return;
         const stepId = input?.dataset.stepId;
         const lineId = input?.dataset.lineId;
         if (!input || !stepId || !lineId || !this.#allowDraftMutation())
@@ -1435,6 +1470,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#pendingEquipmentFocusIds = startingEquipmentFocusCandidates(input);
         const rawValue = input.value;
         const queued = this.#semanticCommands.enqueue(async () => {
+            if (revision !== this.#draftControls.revision)
+                return;
             const line = this.#requireDraft().acquisition?.lines.find((candidate) => candidate.lineId === lineId);
             if (!line) {
                 this.#reportStartingEquipmentQuantityFailure(stepId, localizeAcquisition("wayfinder-pf2e.StartingEquipment.Errors.Update"));
@@ -1481,6 +1518,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
     #onLoreInputChange = async (event) => {
         const input = event.currentTarget;
+        const revision = this.#draftControls.capture(input);
+        if (revision === null)
+            return;
         const stepId = input?.dataset.stepId;
         const key = input?.dataset.key;
         if (!stepId || !key) {
@@ -1490,6 +1530,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             return;
         }
         const queued = this.#semanticCommands.enqueue(async () => {
+            if (revision !== this.#draftControls.revision)
+                return;
             const before = draftFingerprint(this.#draft);
             try {
                 await this.#setTrainingLore(stepId, key, input.value);
@@ -2819,7 +2861,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             }
             this.#adoptPersistedDraft(liveDraft, currentLevel);
             this.#statusNote = "Draft refreshed from another client.";
-            this.render(false);
+            await this.#renderAdoptedDraft();
             return;
         }
     }
@@ -2834,6 +2876,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         }
     }
     #adoptPersistedDraft(liveDraft, currentLevel) {
+        this.#draftControls.retire(this.element);
         this.#draft = liveDraft ?? createEmptyDraft(currentLevel);
         this.#draftWriteGuard.acceptCurrent(liveDraft);
         this.#draftPersistence.reset(this.#draft);
@@ -2848,6 +2891,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#recentlyInvalidatedStepIds.clear();
         this.#statusErrorMessage = null;
     }
+    async #renderAdoptedDraft() {
+        try {
+            await this.render({ wayfinderReloadedDraft: true });
+        }
+        catch (error) {
+            console.error("PF2E Wayfinder could not display the reloaded draft", error);
+            ui.notifications.error(game.i18n.localize("wayfinder-pf2e.App.DraftReloadRenderFailed"));
+        }
+    }
     #onDraftSaveStateChange(state) {
         if (state.phase === "error" && this.#lastDraftSavePhase !== "error") {
             ui.notifications.error(draftSaveErrorMessage(state));
@@ -2856,6 +2908,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#patchDraftSaveStatus(state);
     }
     #patchDraftSaveStatus(state) {
+        if (this.#draftControls.pending)
+            return;
         const root = this.element;
         if (!(root instanceof HTMLElement)) {
             return;
@@ -3641,14 +3695,10 @@ async function confirmTargetLevelChange({ level, removesSpells, resetsEquipment,
     const dialog = foundryApi.applications?.api?.DialogV2;
     if (!dialog)
         return globalThis.confirm?.(`${title}\n${message}`) === true;
-    const escapeHTML = foundryApi.utils?.escapeHTML ?? fallbackEscapeHtml;
-    return ((await dialog.confirm({
-        window: { title },
-        content: `<p>${escapeHTML(message)}</p>`,
-        modal: true,
-        yes: { label: "wayfinder-pf2e.App.ChangeTargetYes", icon: "fa-solid fa-check" },
-        no: { label: "wayfinder-pf2e.App.ApplyConfirmNo", icon: "fa-solid fa-xmark", default: true },
-    })) === true);
+    return confirmDraftDecision(dialog, message, title, {
+        label: "wayfinder-pf2e.App.ChangeTargetYes",
+        icon: "fa-solid fa-check",
+    });
 }
 function draftSaveErrorMessage(state) {
     const view = buildDraftSaveView(state);

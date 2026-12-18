@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDraft } from "../src/draft-service";
 import { WayfinderActorAuthorityError } from "../src/permissions";
@@ -13,6 +14,7 @@ import {
   WayfinderDraftWriteConflictError,
 } from "../src/wayfinder/application/draft-write-guard";
 import { buildDraftSaveView } from "../src/wayfinder/application/wayfinder-context-service";
+import { DraftControls } from "../src/wayfinder/draft-controls";
 
 async function conflictingWindow() {
   const actor = {
@@ -90,6 +92,70 @@ describe("Wayfinder draft conflict recovery", () => {
     expect(window.actor.update).not.toHaveBeenCalled();
     await expect(reviewDraftConflict(window)).resolves.toBe(false);
     expect(window.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("retires old controls before clearing the conflict and through a delayed full render", async () => {
+    const window = await conflictingWindow();
+    const controls = new DraftControls();
+    const shell = { inert: false };
+    const root = { querySelector: () => shell } as unknown as HTMLElement;
+    const oldInput = { isConnected: true };
+    const queuedRevision = controls.capture(oldInput as HTMLElement);
+    const result = await reviewDraftConflict({
+      ...window,
+      adopt(saved, level) {
+        controls.retire(root);
+        window.adopt(saved, level);
+      },
+    });
+    expect(result).toBe(true);
+    expect(window.persistence.conflicted).toBe(false);
+    expect(shell.inert).toBe(true);
+    expect(queuedRevision).not.toBe(controls.revision);
+    const revision = controls.revision;
+    let release!: () => void;
+    const render = new Promise<void>((resolve) => {
+      release = resolve;
+    }).then(() => {
+      oldInput.isConnected = false;
+      controls.mounted(revision);
+    });
+    controls.mounted(queuedRevision!);
+    expect(controls.capture(oldInput as HTMLElement)).toBeNull();
+    release();
+    await render;
+    expect(controls.capture(oldInput as HTMLElement)).toBeNull();
+    expect(controls.capture({ isConnected: true } as HTMLElement)).toBe(revision);
+    await window.persistence.pauseAndFlush();
+    expect(window.actor.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps controls locked after a superseded automatic refresh until the latest draft mounts", () => {
+    const controls = new DraftControls();
+    const input = { isConnected: true } as HTMLElement;
+    controls.retire(null);
+    const slowRevision = controls.revision;
+    controls.retire(null);
+    controls.mounted(slowRevision);
+    expect(controls.capture(input)).toBeNull();
+    controls.mounted(controls.revision);
+    expect(controls.capture(input)).toBe(controls.revision);
+  });
+
+  it("guards all editing entry points and waits for a full replacement on both reload paths", () => {
+    const shell = readFileSync(new URL("../src/wayfinder/app-shell.ts", import.meta.url), "utf8");
+    for (const handler of ["onActionClick", "onManualChange", "onEquipmentQuantityCommit", "onLoreInputChange"]) {
+      const start = shell.indexOf(`#${handler} = async`);
+      const body = shell.slice(start, shell.indexOf("\n  };", start));
+      expect(body).toContain("this.#draftControls.capture(");
+      expect(body).toContain("if (revision === null) return;");
+      expect(body).toContain("if (revision !== this.#draftControls.revision) return;");
+    }
+    expect(shell.match(/await this\.#renderAdoptedDraft\(\)/g)).toHaveLength(2);
+    const adoption = shell.slice(shell.indexOf("#adoptPersistedDraft(liveDraft:"));
+    expect(adoption).toMatch(/this\.#draftControls\.retire\(this\.element\)[\s\S]*?this\.#draftPersistence\.reset/);
+    expect(shell.match(/this\.#draftControls\.mounted\(/g)).toHaveLength(1);
+    expect(shell).toContain('ui.notifications.error(game.i18n.localize("wayfinder-pf2e.App.DraftReloadRenderFailed"))');
   });
 
   it("adopts a remote clear without resurrecting the local draft", async () => {

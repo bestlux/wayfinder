@@ -59,6 +59,7 @@
       "DraftConflictGear": "装备",
       "DraftConflictWarning": "重新加载将丢弃当前窗口中未保存的更改。角色及已保存的草稿均保持不变。",
       "DraftConflictReload": "放弃本地更改并重新加载",
+      "DraftReloadRenderFailed": "Wayfinder 已重新加载草稿，但无法显示。请关闭并重新打开 Wayfinder。",
       "DraftConflictChanged": "查看过程中草稿已更改。本地更改仍然保留，请重新查看最新草稿。",
       "DraftConflictLoaded": "已重新加载角色已保存的草稿。",
       "DraftConflictCleared": "已根据角色卡创建新草稿。",

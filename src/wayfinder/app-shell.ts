@@ -178,6 +178,7 @@ import {
   type RailLevelDisclosureState,
   setRailLevelExpansionOverride,
 } from "./application/rail-level-disclosure-state.js";
+import { bindRemainingDecisions } from "./application/remaining-decisions.js";
 import {
   chooseSelectionOption,
   type SelectionCommandResult,
@@ -1144,6 +1145,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#scrollById,
       this.#pendingSearchFocus
     ).pendingSearchFocus;
+    bindRemainingDecisions(root, context.remainingDecisions, this.#onActionClick);
     this.#pickerList.mount(
       root,
       context.activePane,
@@ -1293,6 +1295,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     event.preventDefault();
     event.stopPropagation();
     if (isPendingChoice(target, action)) return;
+    if (action.type === "select-step") {
+      const fromFooter = target.closest(".wf-readiness-group") !== null;
+      if (fromFooter && !this.#cachedRenderPlan?.steps.some((step) => step.id === action.stepId)) return;
+      this.#pendingActiveStepVisibility = fromFooter || Boolean(action.focusId);
+    }
     if (action.type === "toggle-rail-level") {
       const details = target.closest("details");
       if (details && target.getAttribute("aria-disabled") !== "true") {
@@ -1470,7 +1477,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#navigation.select(action.stepId);
         this.#pendingStepFocusId = action.stepId;
         this.#pendingControlFocusId = action.focusId ?? null;
-        this.#pendingActiveStepVisibility = Boolean(action.focusId);
         this.render(false);
         break;
       case "previous-step":

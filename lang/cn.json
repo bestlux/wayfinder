@@ -82,6 +82,21 @@
       "Progress": "已完成 {completed}/{total}",
       "InvalidatedChoices": "包含已失效的选择"
     },
+    "Decisions": {
+      "Title": "待完成的选择",
+      "Left": "还剩 {count} 项",
+      "Show": "显示待完成的选择（{count} 项）",
+      "Close": "关闭待完成的选择",
+      "Ancestry": "族裔与传承",
+      "Background": "背景",
+      "Class": "职业与特性",
+      "Deity": "神祇",
+      "Training": "属性与技能",
+      "Spells": "法术",
+      "Equipment": "装备",
+      "Feats": "专长",
+      "Review": "其他检查"
+    },
     "Feedback": {
       "Title": "寻路仪反馈",
       "Eyebrow": "寻路仪",

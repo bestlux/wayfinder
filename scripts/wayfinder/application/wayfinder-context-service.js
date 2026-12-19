@@ -1,6 +1,7 @@
 import { modeLabel } from "../plan-service.js";
 import { spellRarityAttestationBasisLabel } from "../spell-choice/rarity-attestation.js";
 import { deriveRailLevelDisclosures, emptyRailLevelDisclosureState, } from "./rail-level-disclosure-state.js";
+import { buildRemainingDecisions } from "./remaining-decisions.js";
 export async function buildWayfinderContext(args) {
     const summary = buildSummaryItems(args.summaryDocuments);
     const dossierLine = summary
@@ -36,6 +37,7 @@ export async function buildWayfinderContext(args) {
         };
     });
     const railLevels = deriveRailLevelDisclosures(stepRows, args.railLevelDisclosureState ?? emptyRailLevelDisclosureState());
+    const remainingDecisions = buildRemainingDecisions(args.actorId, args.steps, readiness.blockers);
     return {
         actorName: args.actorName,
         dossierLine,
@@ -47,7 +49,8 @@ export async function buildWayfinderContext(args) {
         hasPendingSteps: args.steps.length > 0,
         canApplyDraft: readiness.ready && !draftSave.error && !lifecycleBusy,
         readinessReady: readiness.ready,
-        applyBlocker: readiness.firstBlocker,
+        applyBlocker: remainingDecisions.first,
+        remainingDecisions,
         guidance: "Review one decision at a time, keep the draft coherent, and let earlier choices narrow what comes next.",
         summary,
         stepCount: args.steps.length,

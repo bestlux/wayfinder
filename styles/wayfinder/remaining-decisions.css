@@ -1,0 +1,185 @@
+.wayfinder-app .wayfinder-footer {
+  position: relative;
+}
+
+.wayfinder-app .footer-support button {
+  color: var(--wf-paper-muted);
+  font: 600 0.7rem / 1.2 var(--sans-serif, sans-serif);
+  white-space: nowrap;
+}
+
+.wayfinder-app .footer-support button:is(:hover, :focus-visible) {
+  background: var(--wf-accent);
+  color: var(--wf-primary);
+}
+
+.wayfinder-app .footer-save-status.saving {
+  color: var(--wf-paper);
+}
+
+.wayfinder-app .footer-save-status.saved {
+  color: #b4dfb2;
+}
+
+.wayfinder-app .wayfinder-footer:has(.footer-save-status.error:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.wayfinder-app .footer-save-status.error {
+  order: 3;
+  flex-basis: 100%;
+  line-height: 1.3;
+}
+
+.wf-readiness-group {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 10rem;
+  min-width: min(9rem, 100%);
+  max-width: 35rem;
+}
+
+.wf-readiness-group .footer-readiness,
+.wayfinder-app [data-wayfinder-decisions-toggle] {
+  height: auto;
+  min-height: 1.95rem;
+  border: 1px solid #a88760;
+  background: var(--wf-paper);
+  color: var(--wf-primary);
+  font: 600 0.74rem / 1.25 var(--sans-serif, sans-serif);
+  cursor: pointer;
+}
+
+.wf-readiness-group .footer-readiness {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  border-radius: var(--wf-radius) 0 0 var(--wf-radius);
+  border-inline-end: 0;
+}
+
+.wf-readiness-group .footer-readiness span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wayfinder-app [data-wayfinder-decisions-toggle] {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-inline: 0.6rem;
+  height: 100%;
+  white-space: nowrap;
+  border-radius: 0 var(--wf-radius) var(--wf-radius) 0;
+  background: var(--wf-paper-strong);
+}
+
+.wf-readiness-group .footer-readiness:hover,
+.wayfinder-app [data-wayfinder-decisions-toggle]:hover,
+.wayfinder-app [data-wayfinder-decisions-toggle][aria-expanded="true"] {
+  background: var(--wf-accent);
+}
+
+[data-wayfinder-decisions-toggle][aria-expanded="true"] i {
+  transform: rotate(180deg);
+}
+
+.wf-readiness-group button:focus-visible {
+  outline: 2px solid var(--wf-focus);
+  outline-offset: -3px;
+}
+
+.wayfinder-app [data-wayfinder-decisions-panel][hidden] {
+  display: none;
+}
+
+.wayfinder-app [data-wayfinder-decisions-panel]:not([hidden]) {
+  position: absolute;
+  z-index: 10;
+  inset-inline: 0;
+  bottom: calc(100% + 0.35rem);
+  width: min(31rem, 100%);
+  max-height: min(28rem, 62cqh);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--wf-rule-strong);
+  border-radius: var(--wf-radius);
+  background: var(--wf-paper);
+  box-shadow: var(--wf-shadow);
+}
+
+[data-wayfinder-decisions-panel] header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.5rem 0.35rem 0.85rem;
+  background: var(--wf-paper-strong);
+  border-bottom: 1px solid var(--wf-rule);
+}
+
+[data-wayfinder-decisions-panel] h3 {
+  margin: 0;
+  border: 0;
+  font: 700 1rem / 1.25 var(--serif, serif);
+  color: var(--wf-primary);
+}
+
+[data-wayfinder-decisions-panel] h3 span {
+  margin-inline-start: 0.4rem;
+  color: var(--wf-ink-soft);
+}
+
+.wayfinder-app [data-wayfinder-decisions-close] {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--wf-primary);
+}
+
+[data-wayfinder-decisions-list] {
+  padding: 0 0.4rem 0.4rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+[data-wayfinder-decisions-list] h4 {
+  margin: 0;
+  padding: 0.75rem 0.45rem 0.3rem;
+  border-bottom: 1px solid var(--wf-rule);
+  color: var(--wf-primary);
+  font: 700 0.75rem / 1.25 var(--sans-serif, sans-serif);
+}
+
+.wayfinder-app [data-wayfinder-decisions-list] :is(button, p) {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  width: 100%;
+  height: auto;
+  padding: 0.55rem 0.45rem;
+  margin: 0;
+  background: transparent;
+  color: var(--wf-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font: 500 0.83rem / 1.35 var(--sans-serif, sans-serif);
+  border: 0;
+  border-bottom: 1px solid var(--wf-paper-muted);
+  border-radius: 0;
+}
+
+[data-wayfinder-decisions-list] small {
+  flex: 0 0 4rem;
+  color: var(--wf-ink-soft);
+  font-weight: 600;
+}
+
+.wayfinder-app [data-wayfinder-decisions-panel] button:is(:hover, :focus-visible) {
+  background: var(--wf-accent);
+  box-shadow: none;
+}

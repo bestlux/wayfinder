@@ -16,6 +16,7 @@ import {
   emptyRailLevelDisclosureState,
   type RailLevelDisclosureState,
 } from "./rail-level-disclosure-state.js";
+import { buildRemainingDecisions, type RemainingDecisions } from "./remaining-decisions.js";
 
 interface NamedDocument {
   name: string;
@@ -65,6 +66,7 @@ export interface WayfinderTemplateContext {
   canApplyDraft: boolean;
   readinessReady: boolean;
   applyBlocker: WayfinderStepIssue | null;
+  remainingDecisions: RemainingDecisions;
   guidance: string;
   summary: SummaryItem[];
   stepCount: number;
@@ -161,6 +163,7 @@ export async function buildWayfinderContext(args: BuildWayfinderContextArgs): Pr
     stepRows,
     args.railLevelDisclosureState ?? emptyRailLevelDisclosureState()
   );
+  const remainingDecisions = buildRemainingDecisions(args.actorId, args.steps, readiness.blockers);
 
   return {
     actorName: args.actorName,
@@ -173,7 +176,8 @@ export async function buildWayfinderContext(args: BuildWayfinderContextArgs): Pr
     hasPendingSteps: args.steps.length > 0,
     canApplyDraft: readiness.ready && !draftSave.error && !lifecycleBusy,
     readinessReady: readiness.ready,
-    applyBlocker: readiness.firstBlocker,
+    applyBlocker: remainingDecisions.first,
+    remainingDecisions,
     guidance: "Review one decision at a time, keep the draft coherent, and let earlier choices narrow what comes next.",
     summary,
     stepCount: args.steps.length,

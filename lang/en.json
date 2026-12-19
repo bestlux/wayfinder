@@ -82,6 +82,21 @@
       "Progress": "{completed}/{total} complete",
       "InvalidatedChoices": "Contains invalidated choices"
     },
+    "Decisions": {
+      "Title": "Remaining decisions",
+      "Left": "{count} left",
+      "Show": "Show remaining decisions ({count})",
+      "Close": "Close remaining decisions",
+      "Ancestry": "Ancestry and heritage",
+      "Background": "Background",
+      "Class": "Class and features",
+      "Deity": "Deity",
+      "Training": "Abilities and skills",
+      "Spells": "Spells",
+      "Equipment": "Equipment",
+      "Feats": "Feats",
+      "Review": "Other checks"
+    },
     "Feedback": {
       "Title": "Wayfinder feedback",
       "Eyebrow": "Wayfinder",

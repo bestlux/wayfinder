@@ -253,10 +253,25 @@
       {{/if}}
     </div>
     {{#if applyBlocker}}
-      <button type="button" class="footer-readiness" data-wayfinder-action="select-step" data-step-id="{{applyBlocker.stepId}}" data-focus-id="{{applyBlocker.focusId}}">
-        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-        <span>{{applyBlocker.message}}</span>
-      </button>
+      <div class="wf-readiness-group">
+        <button type="button" class="footer-readiness" data-wayfinder-action="select-step" data-step-id="{{applyBlocker.stepId}}" data-focus-id="{{applyBlocker.focusId}}" title="{{applyBlocker.message}}" {{#unless applyBlocker.stepId}}disabled{{/unless}}>
+          <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+          <span>{{applyBlocker.message}}</span>
+        </button>
+        <div data-wayfinder-decisions>
+          <button type="button" data-wayfinder-decisions-toggle aria-expanded="false" aria-controls="{{remainingDecisions.panelId}}" aria-label="{{localize "wayfinder-pf2e.Decisions.Show" count=remainingDecisions.count}}">
+            {{localize "wayfinder-pf2e.Decisions.Left" count=remainingDecisions.count}}
+            <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+          </button>
+          <nav id="{{remainingDecisions.panelId}}" data-wayfinder-decisions-panel hidden tabindex="-1" aria-label="{{localize "wayfinder-pf2e.Decisions.Title"}}">
+            <header>
+              <h3>{{localize "wayfinder-pf2e.Decisions.Title"}} <span>{{remainingDecisions.count}}</span></h3>
+              <button type="button" data-wayfinder-decisions-close aria-label="{{localize "wayfinder-pf2e.Decisions.Close"}}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </header>
+            <div data-wayfinder-decisions-list></div>
+          </nav>
+        </div>
+      </div>
     {{/if}}
     <div class="footer-actions">
       <button type="button" class="secondary" data-wayfinder-action="save-draft" {{#if (or lifecycleBusy draftSave.conflict)}}disabled{{/if}}>Save Draft</button>

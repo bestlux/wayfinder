@@ -54,6 +54,7 @@ import { PickerResultListHost } from "./application/picker-result-list.js";
 import { PickerSearchScheduler } from "./application/picker-search-scheduler.js";
 import { PickerTraitSearch } from "./application/picker-trait-search.js";
 import { emptyRailLevelDisclosureState, setRailLevelExpansionOverride, } from "./application/rail-level-disclosure-state.js";
+import { bindRemainingDecisions } from "./application/remaining-decisions.js";
 import { chooseSelectionOption, selectClassArchetypeValue, selectClassChoiceValue, selectSingletonChoiceValue, setSpellChoiceSelection, toggleLanguageChoiceValue, } from "./application/selection-command-service.js";
 import { createSelectionInvalidationService } from "./application/selection-invalidation-service.js";
 import { isSelectionMaterializedOnActor } from "./application/selection-materialization-service.js";
@@ -691,6 +692,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             onManualChange: this.#onManualChange,
             onLoreInputChange: this.#onLoreInputChange,
         }, this.#scrollById, this.#pendingSearchFocus).pendingSearchFocus;
+        bindRemainingDecisions(root, context.remainingDecisions, this.#onActionClick);
         this.#pickerList.mount(root, context.activePane, this.#onActionClick, this.#scrollById, context.pickerRenderSession?.previewValue);
         const mountedRowSource = context.equipmentRenderSession
             ? startingEquipmentCatalogueRowSource(context.equipmentRenderSession.pane)
@@ -825,6 +827,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         event.stopPropagation();
         if (isPendingChoice(target, action))
             return;
+        if (action.type === "select-step") {
+            const fromFooter = target.closest(".wf-readiness-group") !== null;
+            if (fromFooter && !this.#cachedRenderPlan?.steps.some((step) => step.id === action.stepId))
+                return;
+            this.#pendingActiveStepVisibility = fromFooter || Boolean(action.focusId);
+        }
         if (action.type === "toggle-rail-level") {
             const details = target.closest("details");
             if (details && target.getAttribute("aria-disabled") !== "true") {
@@ -992,7 +1000,6 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 this.#navigation.select(action.stepId);
                 this.#pendingStepFocusId = action.stepId;
                 this.#pendingControlFocusId = action.focusId ?? null;
-                this.#pendingActiveStepVisibility = Boolean(action.focusId);
                 this.render(false);
                 break;
             case "previous-step":

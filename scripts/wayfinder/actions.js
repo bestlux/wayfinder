@@ -1,4 +1,7 @@
 export function bindWayfinderInteractions(root, handlers, scrollById, pendingSearchFocus) {
+    const rail = root.querySelector(".wizard-rail");
+    if (rail)
+        bindCompactRail(rail);
     for (const element of root.querySelectorAll("[data-wayfinder-action]")) {
         const event = element.dataset.wayfinderAction === "set-target-level" ? "change" : "click";
         element.addEventListener(event, handlers.onActionClick);
@@ -57,6 +60,35 @@ export function bindWayfinderInteractions(root, handlers, scrollById, pendingSea
         }
     }
     return { pendingSearchFocus: null };
+}
+let railSequence = 0;
+// The rail and the active pane stay mounted when the compact step list opens.
+function bindCompactRail(rail) {
+    const toggle = rail.querySelector(".rail-toggle");
+    const steps = rail.querySelector(".wizard-step-list");
+    if (!toggle || !steps)
+        return;
+    steps.id = `wayfinder-steps-${++railSequence}`;
+    toggle.setAttribute("aria-controls", steps.id);
+    const close = () => toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+        if (toggle.getAttribute("aria-expanded") === "true")
+            return close();
+        toggle.setAttribute("aria-expanded", "true");
+        scrollActiveStepIntoView(rail, true);
+    });
+    rail.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || toggle.getAttribute("aria-expanded") !== "true" || !toggle.offsetWidth)
+            return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        toggle.focus();
+    });
+    rail.addEventListener("focusout", (event) => {
+        if (!(event.relatedTarget instanceof Node && rail.contains(event.relatedTarget)))
+            close();
+    });
 }
 export function scrollActiveStepIntoView(root, reduceMotion = prefersReducedMotion()) {
     root.querySelector(".wizard-step-list .step-link.active")?.scrollIntoView({

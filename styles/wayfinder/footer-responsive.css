@@ -133,7 +133,11 @@
 
 /* ── Responsive ────────────────────────────────────────── */
 
-@media (max-width: 1180px) {
+.wayfinder-app .rail-toggle {
+  display: none;
+}
+
+@container wayfinder-stage (width < 460px) {
   .selection-stage {
     grid-template-columns: 1fr;
   }
@@ -146,13 +150,86 @@
 
 @container wayfinder-root (max-width: 980px) {
   .wizard-frame {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(7rem, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .wizard-rail {
+    position: relative;
+    z-index: 6;
     border-right: 0;
     border-bottom: 1px solid var(--wf-rule);
+  }
+
+  .rail-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 0.4rem;
+    padding: 0.2rem 0.55rem;
+  }
+
+  .rail-header > .eyebrow,
+  .rail-progress {
+    display: none;
+  }
+
+  .rail-actor-name {
+    font-size: 1rem;
+  }
+
+  .rail-status-row {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .rail-status-row .target-controls {
+    flex-direction: row;
+  }
+
+  .rail-status-row .target-controls .icon {
+    width: 1.8rem;
+    height: 1.8rem;
+  }
+
+  .wayfinder-app .rail-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--wf-rule-strong);
+    background: var(--wf-paper);
+    color: var(--wf-primary);
+    font: 700 0.8rem / 1.2 var(--sans-serif, sans-serif);
+  }
+
+  .rail-toggle span {
+    color: var(--wf-ink-soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wizard-step-list {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: min(100%, 22rem);
+    max-height: min(28rem, 55cqh);
+    border: 1px solid var(--wf-rule-strong);
+    background: var(--wf-paper-strong);
+    box-shadow: var(--wf-shadow);
+  }
+
+  .wizard-rail:has(.rail-toggle[aria-expanded="true"]) .wizard-step-list {
+    display: flex;
+  }
+
+  .footer-actions,
+  .footer-support {
+    flex-shrink: 0;
   }
 
   .boost-ability-grid {
@@ -165,30 +242,19 @@
 }
 
 @container wayfinder-root (max-width: 760px) {
-  .selection-stage {
-    grid-template-columns: 1fr;
-  }
-
   .stage-bar {
     flex-wrap: wrap;
   }
 
-  .preview-banner {
-    grid-template-columns: 1fr;
-  }
-
-  .preview-banner img {
-    width: 72px;
-    height: 72px;
-  }
-
-  .preview-actions {
-    flex-direction: row;
-  }
-
-  .footer-actions,
-  .footer-support,
   .step-nav-controls {
+    flex-wrap: wrap;
+  }
+}
+
+@container wayfinder-root (max-width: 41rem) {
+  .footer-actions,
+  .footer-support {
+    flex-shrink: 1;
     flex-wrap: wrap;
   }
 
@@ -248,5 +314,22 @@
   .skill-training-choice {
     min-width: 0;
     width: 100%;
+  }
+}
+
+@container wayfinder-root (max-width: 24rem) {
+  .rail-header {
+    display: flex;
+    padding: 0.2rem;
+  }
+
+  .rail-actor-name,
+  .rail-dossier-line {
+    display: none;
+  }
+
+  .rail-status-row {
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }

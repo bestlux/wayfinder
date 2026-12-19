@@ -42,6 +42,8 @@
 }
 
 .wayfinder-app .window-content {
+  /* ApplicationV2 may unwrap the main template when the part is the root. */
+  container-name: wayfinder-root;
   container-type: size;
   display: flex;
   flex-direction: column;

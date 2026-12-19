@@ -37,7 +37,7 @@ browserIt(
         expect(equipment.targetReachable, `review controls unreachable at ${width}px`).toBe(true);
         if (width <= 980) {
           expect(equipment.stageOverflowY).toBe("auto");
-          expect(equipment.stageScrollHeight).toBeGreaterThan(equipment.stageClientHeight);
+          expect(equipment.stageScrollHeight).toBeLessThanOrEqual(equipment.stageClientHeight + 1);
           expect(equipment.measuredRowHeight, `missing measured row at ${width}px`).toBeGreaterThan(0);
           expect(equipment.listClientHeight, `collapsed result viewport at ${width}px`).toBeGreaterThanOrEqual(
             equipment.measuredRowHeight
@@ -58,6 +58,76 @@ browserIt(
   20_000
 );
 
+browserIt(
+  "keeps the kit and three full rows in view while the compact step list opens locally",
+  async () => {
+    const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      await page.setContent(layoutFixture(760, "starting-equipment-pane", equipmentContent));
+      // Foundry unwraps the root template and reserves space for the window bar.
+      await page.evaluate(() => {
+        const shell = document.querySelector(".wayfinder-shell")!;
+        shell.replaceWith(...shell.childNodes);
+        document.querySelector<HTMLElement>(".wayfinder-app")!.style.paddingTop = "36px";
+      });
+      const actions = readFileSync(resolve("scripts/wayfinder/actions.js"), "utf8").replaceAll("export ", "");
+      await page.addScriptTag({
+        content: `${actions}\nbindWayfinderInteractions(document.querySelector(".wayfinder-app"), {}, new Map(), null);`,
+      });
+      const toggle = page.locator(".rail-toggle");
+      const list = page.locator(".wizard-step-list");
+      const shelf = page.locator(".equipment-result-list");
+      const before = await shelf.boundingBox();
+      expect(await list.isVisible()).toBe(false);
+      expect(await toggle.getAttribute("aria-controls")).toBe(await list.getAttribute("id"));
+      expect(await page.locator(".equipment-selection-record").isVisible()).toBe(false);
+      expect(await page.locator(".equipment-policy-details summary").isVisible()).toBe(true);
+      expect(await page.locator(".equipment-term").first().isVisible()).toBe(true);
+      expect(
+        await shelf.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          return Array.from(element.children).filter((child) => {
+            const row = child.getBoundingClientRect();
+            return row.height > 0 && row.top >= bounds.top && row.bottom <= bounds.bottom;
+          }).length;
+        })
+      ).toBeGreaterThanOrEqual(3);
+      for (const selector of [".equipment-purse", ".equipment-cart footer button:last-child"]) {
+        expect(
+          await page.locator(selector).evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            const stage = element.closest(".wizard-stage")!.getBoundingClientRect();
+            return rect.height > 0 && rect.top >= stage.top && rect.bottom <= stage.bottom;
+          })
+        ).toBe(true);
+      }
+
+      await toggle.press("Enter");
+      expect(await list.isVisible()).toBe(true);
+      expect(await list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      expect(await shelf.boundingBox()).toEqual(before);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Escape");
+      expect(await list.isVisible()).toBe(false);
+      expect(await toggle.evaluate((element) => document.activeElement === element)).toBe(true);
+      await toggle.click();
+      await page.locator(".equipment-search-row input").focus();
+      expect(await list.isVisible()).toBe(false);
+      await page.locator(".equipment-policy-details summary").click();
+      expect(await page.locator(".equipment-selection-record").isVisible()).toBe(true);
+      await page.locator(".wayfinder-app").evaluate((element) => {
+        element.style.width = "1240px";
+      });
+      expect(await toggle.isVisible()).toBe(false);
+      expect(await list.isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  },
+  20_000
+);
+
 function layoutFixture(width: number, paneClass: string, content: string): string {
   const steps = '<div class="dummy-step">Step with a translated title</div>'.repeat(20);
   return `
@@ -67,6 +137,7 @@ function layoutFixture(width: number, paneClass: string, content: string): strin
       .wayfinder-app { display: flex; width: ${width}px; height: 820px; }
       .wayfinder-app .window-content { width: 100%; height: 100%; }
       .dummy-step { height: 30px; flex: none; }
+      .equipment-result-row { flex: none; height: var(--wayfinder-equipment-result-row-height); }
       .${paneClass} { min-width: 0; padding: 10px; }
       .ordinary-row { min-height: 56px; }
     </style>
@@ -74,10 +145,14 @@ function layoutFixture(width: number, paneClass: string, content: string): strin
     <div class="wayfinder-app">
       <div class="window-content">
         <section class="wayfinder-shell">
+          <div class="status-note">Check items and coin on the character sheet after applying this build.</div>
           <section class="wizard-frame">
             <aside class="wizard-rail">
-              <header class="rail-header">Rail header</header>
-              <div class="wizard-step-list">${steps}</div>
+              <header class="rail-header">
+                <h2 class="rail-actor-name">Example</h2>
+                <div class="rail-status-row"><button class="rail-toggle" aria-expanded="false">Steps</button></div>
+              </header>
+              <div class="wizard-step-list">${steps}<button class="step-link active">Current</button></div>
             </aside>
             <main class="wizard-stage">
               <header class="stage-bar">Stage heading</header>
@@ -114,8 +189,17 @@ const cartLine = `
 
 const equipmentContent = `
   <section class="equipment-policy-summary">
-    <p class="equipment-policy-primary"><span>Funding: Level 1 starting wealth</span><span>Eligibility: Common gear from one approved source</span><span>Budget: 15 gp</span></p>
-    <p class="equipment-policy-context">Owner chooses and applies · Existing gear stays on the actor sheet</p>
+    <dl class="equipment-policy-primary">
+      <div class="equipment-term"><dt>Authority</dt><dd>Owner chooses and applies</dd></div>
+      <div class="equipment-term"><dt>Funding</dt><dd>Permanent items and coin</dd></div>
+      <div class="equipment-term"><dt>Eligibility</dt><dd>Common gear from one approved source</dd></div>
+      <div class="equipment-term"><dt>Budget</dt><dd>50 gp</dd></div>
+      <div class="equipment-term equipment-selection-record"><dt>Chosen by</dt><dd>Example</dd></div>
+    </dl>
+    <div class="equipment-allowance-summary"><ul>${'<li class="equipment-allowance-chip">Level 1 permanent item</li>'.repeat(6)}</ul></div>
+    <details class="equipment-policy-details"><summary>How this works</summary>
+      <p class="equipment-policy-context">Existing gear stays on the actor sheet</p>
+    </details>
   </section>
   <div class="equipment-workspace">
     <section class="equipment-catalogue">
@@ -127,7 +211,11 @@ const equipmentContent = `
       </div>
     </section>
     <aside class="equipment-detail">Equipment detail</aside>
-    <section class="equipment-cart">${cartLine}<footer data-reachability-target><span>Review the complete acquisition</span><div><button>Keep all</button><button>Confirm</button></div></footer></section>
+    <section class="equipment-cart">
+      <header class="equipment-cart-summary"><span class="equipment-purse">Remaining 15 gp</span></header>
+      <div class="equipment-cart-lines">${cartLine.repeat(10)}</div>
+      <footer data-reachability-target><span>Review the complete acquisition</span><div><button>Keep all</button><button>Confirm</button></div></footer>
+    </section>
   </div>`;
 
 const ordinaryContent = `${'<div class="ordinary-row">A translated non-equipment choice row</div>'.repeat(

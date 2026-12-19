@@ -420,15 +420,7 @@ browserIt("keeps comparison facts visible across widths, locales, and text zoom"
         maximumRowElements: 12,
       });
       const expectedRowHeight =
-        layout.fontSize === 32
-          ? layout.stageWidth === 761
-            ? 272
-            : 224
-          : layout.stageWidth > 980
-            ? 72
-            : layout.stageWidth > 760
-              ? 88
-              : 96;
+        layout.fontSize === 32 ? (layout.stageWidth === 761 ? 272 : 224) : layout.stageWidth > 980 ? 72 : 88;
       expect(layout.rowHeight).toBe(expectedRowHeight);
       expect(layout.canvasHeight).toBe(200 * expectedRowHeight);
     }

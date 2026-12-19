@@ -125,9 +125,12 @@ export function bindRemainingDecisions(
     dismiss(true);
   });
   container.addEventListener("focusout", (event) => {
-    if (!panel.hidden && !(event.relatedTarget instanceof Node && container.contains(event.relatedTarget))) {
-      dismiss(false);
-    }
+    if (panel.hidden || (event.relatedTarget instanceof Node && container.contains(event.relatedTarget))) return;
+    // PF2E blurs buttons on mouseup. Let the pending click select the row before hiding it.
+    if (event.relatedTarget) return dismiss(false);
+    setTimeout(() => {
+      if (!container.contains(container.ownerDocument.activeElement)) dismiss(false);
+    }, 0);
   });
 }
 

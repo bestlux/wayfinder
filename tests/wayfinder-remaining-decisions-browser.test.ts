@@ -77,6 +77,14 @@ it.skipIf(!chromePath)(
       await toggle.click();
       await page.locator("#outside").click();
       expect(await list.isVisible()).toBe(false);
+      await page.evaluate(() => {
+        document.addEventListener("mouseup", () => {
+          if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+        });
+      });
+      await toggle.click();
+      await toggle.click();
+      expect(await list.isVisible()).toBe(false);
       await toggle.click();
       await rows.last().click();
       expect(await rows.count()).toBe(24);

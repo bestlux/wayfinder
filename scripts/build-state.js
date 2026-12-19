@@ -2,13 +2,13 @@ import { allowedAbilityBoosts, BOOST_LEVELS, isGradualAbilityBoostsEnabled } fro
 import { projectAbilities } from "./build-state/ability-projection.js";
 import { getEffectiveSingletonDocument, listActorItems } from "./build-state/singleton-resolution.js";
 import { ABILITY_KEYS } from "./constants.js";
-async function getEffectiveBuildState(actor, draft) {
+async function getEffectiveBuildState(actor, draft, resolveDocument = (type) => getEffectiveSingletonDocument(actor, draft, type)) {
     const [ancestryDocument, heritageDocument, backgroundDocument, classDocument, deityDocument] = await Promise.all([
-        getEffectiveSingletonDocument(actor, draft, "ancestry"),
-        getEffectiveSingletonDocument(actor, draft, "heritage"),
-        getEffectiveSingletonDocument(actor, draft, "background"),
-        getEffectiveSingletonDocument(actor, draft, "class"),
-        getEffectiveSingletonDocument(actor, draft, "deity"),
+        resolveDocument("ancestry"),
+        resolveDocument("heritage"),
+        resolveDocument("background"),
+        resolveDocument("class"),
+        resolveDocument("deity"),
     ]);
     const ancestry = ancestryDocument ? buildEffectiveAncestryState(ancestryDocument, draft.boosts) : null;
     const background = backgroundDocument ? buildEffectiveBackgroundState(backgroundDocument, draft.boosts) : null;

@@ -2,10 +2,10 @@ import { fetchSelectionDocument } from "../pack/access.js";
 import { cloneData } from "../shared/cloning.js";
 import { parseCompendiumItemUuid } from "../shared/compendium.js";
 import { findDraftSelectionByType } from "../wayfinder/draft-decisions.js";
-export async function getEffectiveSingletonDocument(actor, draft, itemType) {
+export async function getEffectiveSingletonDocument(actor, draft, itemType, fetchDocument = fetchSelectionDocument) {
     const draftSelection = findDraftSelectionByType(draft, itemType);
     if (draftSelection) {
-        const draftDocument = await fetchSelectionDocument(draftSelection);
+        const draftDocument = await fetchDocument(draftSelection);
         if (draftDocument) {
             return toPlainDocument(draftDocument);
         }
@@ -14,7 +14,7 @@ export async function getEffectiveSingletonDocument(actor, draft, itemType) {
     if (!actorItem) {
         return null;
     }
-    const sourceDocument = await resolveSourceDocumentFromActorItem(actorItem, itemType);
+    const sourceDocument = await resolveSourceDocumentFromActorItem(actorItem, itemType, fetchDocument);
     return toPlainDocument(sourceDocument ?? actorItem);
 }
 export function listActorItems(actor) {
@@ -27,7 +27,7 @@ export function listActorItems(actor) {
     }
     return [];
 }
-async function resolveSourceDocumentFromActorItem(actorItem, itemType) {
+async function resolveSourceDocumentFromActorItem(actorItem, itemType, fetchDocument) {
     const sourceId = actorItem?.flags?.core?.sourceId;
     if (typeof sourceId !== "string" || !sourceId.startsWith("Compendium.")) {
         return null;
@@ -36,7 +36,7 @@ async function resolveSourceDocumentFromActorItem(actorItem, itemType) {
     if (!parsed) {
         return null;
     }
-    return fetchSelectionDocument({
+    return fetchDocument({
         slotId: `${itemType}-level-1`,
         packId: parsed.packId,
         documentId: parsed.documentId,

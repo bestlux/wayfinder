@@ -1,6 +1,6 @@
 import type { inspectActor } from "../../actor-inspector.js";
 import type { BuildStateActor } from "../../build-state/document-types.js";
-import { getEffectiveBuildState, listActorItems } from "../../build-state.js";
+import { listActorItems } from "../../build-state.js";
 import { MODULE_ID } from "../../constants.js";
 import { fetchSelectionDocument } from "../../pack/access.js";
 import { parseCompendiumItemUuid } from "../../shared/compendium.js";
@@ -71,6 +71,12 @@ import { resolveSummonerSpellTradition } from "../spell-choice/summoner-traditio
 import { asSpellChoiceClassDocument } from "../spell-choice/types.js";
 import { buildSpellChoiceSteps, readExistingSpellChoiceSelections } from "../spell-choice-service.js";
 import { resolveStaticGrantChoiceSources } from "../static-grant-choice-sources.js";
+import {
+  type CharacterProjection,
+  createCharacterProjection,
+  shareSelectionReads,
+  shareSingletonReads,
+} from "./character-projection.js";
 
 type ActorSnapshot = ReturnType<typeof inspectActor>;
 type SingletonItemType = "ancestry" | "heritage" | "background" | "class" | "deity";
@@ -89,10 +95,13 @@ export interface BuildWayfinderAppPlanArgs {
   actor: ActorLike;
   snapshot: ActorSnapshot;
   draft: DraftState;
-  resolveDocument: (itemType: SingletonItemType) => Promise<DocumentLike | null>;
+  projection?: CharacterProjection;
+  resolveDocument?: (itemType: SingletonItemType) => Promise<DocumentLike | null>;
   resolveArcaneSchoolDocument: () => Promise<DocumentLike | null>;
   localize: (value: string) => string;
 }
+
+type PlanInputs = Required<BuildWayfinderAppPlanArgs>;
 
 interface BuildWayfinderAppPlanDependencies {
   buildWayfinderPlan: typeof buildWayfinderPlan;
@@ -149,9 +158,22 @@ const DEFAULT_DEPS: BuildWayfinderAppPlanDependencies = {
 };
 
 export async function buildWayfinderAppPlan(
-  args: BuildWayfinderAppPlanArgs,
-  deps: BuildWayfinderAppPlanDependencies = DEFAULT_DEPS
+  input: BuildWayfinderAppPlanArgs,
+  services: BuildWayfinderAppPlanDependencies = DEFAULT_DEPS
 ) {
+  const projection = input.projection ?? createCharacterProjection(input.actor, input.draft);
+  const args: PlanInputs = {
+    ...input,
+    projection,
+    resolveDocument: input.resolveDocument ? shareSingletonReads(input.resolveDocument) : projection.resolveDocument,
+  };
+  const deps = {
+    ...services,
+    fetchSelectionDocument:
+      services === DEFAULT_DEPS
+        ? projection.fetchSelectionDocument
+        : shareSelectionReads(services.fetchSelectionDocument),
+  };
   const classArchetypeDraft = withExistingClassArchetypeChoice(args.draft, listActorItems(args.actor));
   return deps.buildWayfinderPlan(args.snapshot, args.draft, {
     buildClassFeatSteps: async (planSnapshot, _planDraft, targetLevel) =>
@@ -170,7 +192,7 @@ export async function buildWayfinderAppPlan(
         fulfilledStepIds: planSnapshot.fulfilledStepIds,
       }),
     buildClassTrainingSteps: async (_planSnapshot, planDraft, targetLevel) => {
-      const effectiveBuildState = await getEffectiveBuildState(args.actor, planDraft);
+      const effectiveBuildState = await projection.effectiveBuildState();
       const draftedClassSelection = deps.findDraftSelectionByType(planDraft, "class");
       const sourceSelections = draftedClassSelection
         ? [
@@ -276,7 +298,7 @@ export async function buildWayfinderAppPlan(
         snapshot: planSnapshot,
         targetLevel,
         draft: planDraft,
-        effectiveBuildState: await getEffectiveBuildState(args.actor, planDraft),
+        effectiveBuildState: await projection.effectiveBuildState(),
         availableLanguageSlugs: listAvailableLanguageSlugs(),
         readExistingLanguageSelections: () => deps.readExistingLanguageSelections(args.actor),
         localizeLanguage: (slug) => localizeLanguageLabel(slug),
@@ -458,7 +480,7 @@ function normalizeLanguageSet(value: unknown): Set<string> {
 }
 
 async function resolveFlagChoiceActorContext(
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<ChoiceFilterActorContext> {
   const [ancestryDocument, classDocument] = await Promise.all([
@@ -502,10 +524,10 @@ function kineticistGateElement(value: unknown): string | null {
 async function resolveProjectedRuleRollOptions(
   draft: DraftState,
   sources: ChoiceRuleSourceContext[],
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<Set<string>> {
-  const effectiveBuildState = await getEffectiveBuildState(args.actor, draft);
+  const effectiveBuildState = await args.projection.effectiveBuildState();
   return buildProjectedChoiceRuleRollOptions({
     draft,
     actorItems: listActorItems(args.actor),
@@ -532,7 +554,7 @@ export async function findPlanStepBySlotId(
 async function resolveSingletonChoiceSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<SingletonChoiceSourceContext[]> {
   const itemTypes = SINGLETON_ITEM_TYPES;
@@ -573,7 +595,7 @@ async function resolveSingletonChoiceSources(
 
 async function resolveDraftedSingletonSources(
   draft: DraftState,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<Array<{ sourceItemType: SingletonItemType; sourceDocument: DocumentLike | null }>> {
   const itemTypes = SINGLETON_ITEM_TYPES.filter((itemType) => !!deps.findDraftSelectionByType(draft, itemType));
@@ -587,7 +609,7 @@ async function resolveDraftedSingletonSources(
 async function resolveSkillTrainingFeatSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<SkillTrainingSourceContext[]> {
   const classFeatureSelections = resolveSelectedClassFeatureSelections(draft, args.actor);
@@ -632,7 +654,7 @@ async function resolveSkillTrainingFeatSources(
 async function resolveProjectedClassArchetypeSkillTrainingSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<SkillTrainingSourceContext[]> {
   const actorSourceIds = new Set(
@@ -680,7 +702,7 @@ async function resolveProjectedClassArchetypeSkillTrainingSources(
 async function resolveGrantChoiceSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<GrantChoiceSourceContext[]> {
   const sourceItemTypes = ["ancestry", "heritage", "background"] as const;
@@ -740,7 +762,7 @@ async function resolveGrantChoiceSources(
 async function resolveFlagChoiceSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<FlagChoiceSourceContext[]> {
   return resolveGrantChoiceSources(draft, targetLevel, args, deps);
@@ -752,7 +774,7 @@ function isGrantChoiceSourceFeatSelection(selection: SelectionRef): boolean {
 
 async function resolveSpellChoiceClassFeatureDocuments(
   draft: DraftState,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<DocumentLike[]> {
   const selections = [
@@ -778,7 +800,7 @@ async function resolveSpellChoiceClassFeatureDocuments(
 
 async function resolveRegisteredDynamicChoices(
   draft: DraftState,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<ReturnType<typeof projectRegisteredDynamicChoices>> {
   const selections = resolveSelectedClassFeatureSelections(draft, args.actor);
@@ -788,7 +810,7 @@ async function resolveRegisteredDynamicChoices(
 
 async function resolveSelectedClassFeatureChoiceSources(
   draft: DraftState,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<ClassFeatureSelectionSource[]> {
   const effectiveClassDocument = await args.resolveDocument("class");
@@ -877,7 +899,7 @@ interface ExpandedFeatChoiceSource {
 async function resolveExpandedFeatChoiceSources(
   featSelections: SelectionRef[],
   draft: DraftState,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ): Promise<ExpandedFeatChoiceSource[]> {
   const featDocuments = await Promise.all(featSelections.map((selection) => deps.fetchSelectionDocument(selection)));
@@ -1143,7 +1165,7 @@ function selectionFromClassFeatureItem(item: unknown): SelectionRef | null {
 async function resolveSpellChoiceFeatSources(
   draft: DraftState,
   targetLevel: number,
-  args: BuildWayfinderAppPlanArgs,
+  args: PlanInputs,
   deps: BuildWayfinderAppPlanDependencies
 ) {
   const featSelections = dedupeSelectionsByUuid([

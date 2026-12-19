@@ -1,6 +1,6 @@
 import { allowedAbilityBoosts, BOOST_LEVELS, isGradualAbilityBoostsEnabled } from "./ability-boost-progression.js";
 import { type ProjectedAbilityState, projectAbilities } from "./build-state/ability-projection.js";
-import type { BuildStateActor, BuildStateDocument } from "./build-state/document-types.js";
+import type { BuildStateActor, BuildStateDocument, SingletonItemType } from "./build-state/document-types.js";
 import { getEffectiveSingletonDocument, listActorItems } from "./build-state/singleton-resolution.js";
 import { ABILITY_KEYS } from "./constants.js";
 import type { AbilityKey, BoostDraftState, BoostLevel, DraftState } from "./types.js";
@@ -52,13 +52,18 @@ interface EffectiveBuildState {
   projectedAbilities: Record<AbilityKey, ProjectedAbilityState>;
 }
 
-async function getEffectiveBuildState(actor: BuildStateActor, draft: DraftState): Promise<EffectiveBuildState> {
+async function getEffectiveBuildState(
+  actor: BuildStateActor,
+  draft: DraftState,
+  resolveDocument: (type: SingletonItemType) => Promise<BuildStateDocument | null> = (type) =>
+    getEffectiveSingletonDocument(actor, draft, type)
+): Promise<EffectiveBuildState> {
   const [ancestryDocument, heritageDocument, backgroundDocument, classDocument, deityDocument] = await Promise.all([
-    getEffectiveSingletonDocument(actor, draft, "ancestry"),
-    getEffectiveSingletonDocument(actor, draft, "heritage"),
-    getEffectiveSingletonDocument(actor, draft, "background"),
-    getEffectiveSingletonDocument(actor, draft, "class"),
-    getEffectiveSingletonDocument(actor, draft, "deity"),
+    resolveDocument("ancestry"),
+    resolveDocument("heritage"),
+    resolveDocument("background"),
+    resolveDocument("class"),
+    resolveDocument("deity"),
   ]);
 
   const ancestry = ancestryDocument ? buildEffectiveAncestryState(ancestryDocument, draft.boosts) : null;

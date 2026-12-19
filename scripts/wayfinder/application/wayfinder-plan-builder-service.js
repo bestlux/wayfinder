@@ -1,4 +1,4 @@
-import { getEffectiveBuildState, listActorItems } from "../../build-state.js";
+import { listActorItems } from "../../build-state.js";
 import { MODULE_ID } from "../../constants.js";
 import { fetchSelectionDocument } from "../../pack/access.js";
 import { parseCompendiumItemUuid } from "../../shared/compendium.js";
@@ -27,6 +27,7 @@ import { resolveSummonerSpellTradition } from "../spell-choice/summoner-traditio
 import { asSpellChoiceClassDocument } from "../spell-choice/types.js";
 import { buildSpellChoiceSteps, readExistingSpellChoiceSelections } from "../spell-choice-service.js";
 import { resolveStaticGrantChoiceSources } from "../static-grant-choice-sources.js";
+import { createCharacterProjection, shareSelectionReads, shareSingletonReads, } from "./character-projection.js";
 const SINGLETON_ITEM_TYPES = [
     "ancestry",
     "heritage",
@@ -60,7 +61,19 @@ const DEFAULT_DEPS = {
     fetchSelectionDocument,
     extractDocumentSlug,
 };
-export async function buildWayfinderAppPlan(args, deps = DEFAULT_DEPS) {
+export async function buildWayfinderAppPlan(input, services = DEFAULT_DEPS) {
+    const projection = input.projection ?? createCharacterProjection(input.actor, input.draft);
+    const args = {
+        ...input,
+        projection,
+        resolveDocument: input.resolveDocument ? shareSingletonReads(input.resolveDocument) : projection.resolveDocument,
+    };
+    const deps = {
+        ...services,
+        fetchSelectionDocument: services === DEFAULT_DEPS
+            ? projection.fetchSelectionDocument
+            : shareSelectionReads(services.fetchSelectionDocument),
+    };
     const classArchetypeDraft = withExistingClassArchetypeChoice(args.draft, listActorItems(args.actor));
     return deps.buildWayfinderPlan(args.snapshot, args.draft, {
         buildClassFeatSteps: async (planSnapshot, _planDraft, targetLevel) => deps.buildClassFeatSteps({
@@ -77,7 +90,7 @@ export async function buildWayfinderAppPlan(args, deps = DEFAULT_DEPS) {
             fulfilledStepIds: planSnapshot.fulfilledStepIds,
         }),
         buildClassTrainingSteps: async (_planSnapshot, planDraft, targetLevel) => {
-            const effectiveBuildState = await getEffectiveBuildState(args.actor, planDraft);
+            const effectiveBuildState = await projection.effectiveBuildState();
             const draftedClassSelection = deps.findDraftSelectionByType(planDraft, "class");
             const sourceSelections = draftedClassSelection
                 ? [
@@ -174,7 +187,7 @@ export async function buildWayfinderAppPlan(args, deps = DEFAULT_DEPS) {
             snapshot: planSnapshot,
             targetLevel,
             draft: planDraft,
-            effectiveBuildState: await getEffectiveBuildState(args.actor, planDraft),
+            effectiveBuildState: await projection.effectiveBuildState(),
             availableLanguageSlugs: listAvailableLanguageSlugs(),
             readExistingLanguageSelections: () => deps.readExistingLanguageSelections(args.actor),
             localizeLanguage: (slug) => localizeLanguageLabel(slug),
@@ -334,7 +347,7 @@ function kineticistGateElement(value) {
     return /^(air|earth|fire|metal|water|wood)(?:-|\s+)gate$/i.exec(value.trim())?.[1]?.toLowerCase() ?? null;
 }
 async function resolveProjectedRuleRollOptions(draft, sources, args, deps) {
-    const effectiveBuildState = await getEffectiveBuildState(args.actor, draft);
+    const effectiveBuildState = await args.projection.effectiveBuildState();
     return buildProjectedChoiceRuleRollOptions({
         draft,
         actorItems: listActorItems(args.actor),

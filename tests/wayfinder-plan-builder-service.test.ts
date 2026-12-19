@@ -553,6 +553,7 @@ describe("wayfinder plan builder service", () => {
     ]);
     expect(resolveDocument).toHaveBeenCalledWith("class");
     expect(resolveDocument).toHaveBeenCalledWith("deity");
+    expect(resolveDocument.mock.calls.length).toBe(new Set(resolveDocument.mock.calls.map(([type]) => type)).size);
     expect(resolveArcaneSchoolDocument).toHaveBeenCalledTimes(1);
     expect(buildSpellChoiceSteps).toHaveBeenCalledTimes(1);
     expect(buildClassFeatSteps).toHaveBeenCalledWith({

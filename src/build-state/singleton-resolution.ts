@@ -14,11 +14,12 @@ import type {
 export async function getEffectiveSingletonDocument(
   actor: BuildStateActor,
   draft: DraftState,
-  itemType: SingletonItemType
+  itemType: SingletonItemType,
+  fetchDocument = fetchSelectionDocument
 ): Promise<ResolvedBuildStateDocument | null> {
   const draftSelection = findDraftSelectionByType(draft, itemType);
   if (draftSelection) {
-    const draftDocument = await fetchSelectionDocument(draftSelection);
+    const draftDocument = await fetchDocument(draftSelection);
     if (draftDocument) {
       return toPlainDocument(draftDocument);
     }
@@ -29,7 +30,7 @@ export async function getEffectiveSingletonDocument(
     return null;
   }
 
-  const sourceDocument = await resolveSourceDocumentFromActorItem(actorItem, itemType);
+  const sourceDocument = await resolveSourceDocumentFromActorItem(actorItem, itemType, fetchDocument);
   return toPlainDocument(sourceDocument ?? actorItem);
 }
 
@@ -48,7 +49,8 @@ export function listActorItems(actor: unknown): BuildStateActorItem[] {
 
 async function resolveSourceDocumentFromActorItem(
   actorItem: BuildStateActorItem,
-  itemType: SingletonItemType
+  itemType: SingletonItemType,
+  fetchDocument: typeof fetchSelectionDocument
 ): Promise<ResolvedBuildStateDocument | null> {
   const sourceId = actorItem?.flags?.core?.sourceId;
   if (typeof sourceId !== "string" || !sourceId.startsWith("Compendium.")) {
@@ -60,7 +62,7 @@ async function resolveSourceDocumentFromActorItem(
     return null;
   }
 
-  return fetchSelectionDocument({
+  return fetchDocument({
     slotId: `${itemType}-level-1`,
     packId: parsed.packId,
     documentId: parsed.documentId,

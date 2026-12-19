@@ -1,15 +1,20 @@
-/* global Actor, document, game, MutationObserver, requestAnimationFrame */
+/* global Actor, document, game, MutationObserver, requestAnimationFrame, getComputedStyle */
 /* global loadWayfinderModules, fixtureOwnershipFor, seedCreationDraft, completeDraft, buildPlan, executeCoreEquipmentCommand */
 globalThis.__wfProfile = (() => {
   const spellStep = "spell-choice-wizard-spellbook-level-5";
   const gearStep = "starting-equipment-level-5";
-  const equipment = (mode) => mode === "gear" || mode === "buy";
+  const ancestryStep = "ancestry-level-1";
+  const equipment = (mode) => ["gear", "buy", "compact"].includes(mode);
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   let app;
   const q = (selector) => app.element.querySelector(selector);
   const all = (selector) => [...app.element.querySelectorAll(selector)];
   const list = () => q("[data-wayfinder-option-list]");
   const count = () => Number(list()?.dataset.wayfinderResultCount);
+  const onStep = (id) => !!id && q(".step-link.active")?.dataset.stepId === id &&
+    q("[data-wayfinder-step-heading]")?.dataset.wayfinderStepHeading === id;
+  const gearHost = () => q("[data-equipment-stable-host]");
+  const total = () => Number(gearHost()?.dataset.totalResults);
   const dagger = () => all("[data-equipment-item]").find((e) => e.querySelector(".equipment-result-name")?.textContent === "Dagger");
 
   function guardWorld({ world, moduleId }) {
@@ -29,6 +34,7 @@ globalThis.__wfProfile = (() => {
   function preflight(args) {
     guardWorld(args);
     const { moduleId, mode, marker } = args;
+    if (!!args.instrumentDev !== !!globalThis.__wfProfileCalls) throw Error("Unexpected development counters.");
     if (!marker || game.actors.some((a) => a.name === marker)) throw Error("Invalid fixture marker.");
     if (mode !== "boot" && game.i18n.lang !== "en") throw Error("English fixture required.");
     if (equipment(mode)) {
@@ -70,7 +76,8 @@ globalThis.__wfProfile = (() => {
     const { moduleId, mode, smokeCase, width } = args;
     const actor = fixture(args);
     const modules = await loadWayfinderModules(moduleId);
-    if (mode !== "level") {
+    const fresh = mode === "level" || mode === "ancestry";
+    if (!fresh) {
       const draft = modules.createEmptyDraft(5);
       await seedCreationDraft(draft, smokeCase);
       const fill = await completeDraft(actor, draft, smokeCase, modules, { skipStepIds: new Set([spellStep, gearStep]) });
@@ -94,11 +101,15 @@ globalThis.__wfProfile = (() => {
       open: Math.round(performance.now() - start), step: q("[data-wayfinder-step-heading]")?.dataset.wayfinderStepHeading,
       steps: all(".step-link").length, count: count(), rows: all(".option-row").length,
     };
-    if (result.step !== (mode === "level" ? "ancestry-level-1" : spellStep) || !result.count) throw Error("Wrong starting pane.");
+    if (result.step !== (fresh ? ancestryStep : spellStep) || !result.count) throw Error("Wrong starting pane.");
     if (equipment(mode)) {
       await observe(() => q(`[data-wayfinder-action="select-step"][data-step-id="${gearStep}"]`).click(),
         () => q("[data-wayfinder-equipment-search]") && q("[data-equipment-item]"));
-      if (mode === "buy") await observe(() => input(q("[data-wayfinder-equipment-search]"), "Dagger"), dagger);
+      if (mode !== "gear") {
+        result.gearTotal = total();
+        await observe(() => input(q("[data-wayfinder-equipment-search]"), "Dagger"),
+          () => gearHost()?.dataset.wayfinderRenderedQuery === "Dagger" && dagger());
+      }
     }
     return result;
   }
@@ -134,32 +145,128 @@ globalThis.__wfProfile = (() => {
     }
   }
 
-  async function measure({ mode, samples }) {
-    const rows = [];
-    const actions = buildActions(mode);
-    const warmups = mode === "level" ? 1 : 2;
-    for (let i = -warmups; i < samples; i++) {
-      await actions(async (name, action, correct) => {
-        await frame();
-        const rail = q(".wizard-rail");
-        const first = q(".option-row");
-        const start = performance.now();
-        await observe(action, correct);
-        const ready = performance.now() - start;
-        await frame();
-        await frame();
-        const present = performance.now() - start;
-        if (!correct()) throw Error("Stale result.");
-        if (name && i >= 0) rows.push({
-          name, ready: +ready.toFixed(1), present: +present.toFixed(1),
-          shell: rail !== q(".wizard-rail"), rows: all(".option-row").length, firstReplaced: !!first && !first.isConnected,
-        });
-      }, i >= 0 ? rows : null);
+  function trackCalls(calls) {
+    const restore = [];
+    function wrap(owner, method) {
+      const original = owner[method];
+      if (typeof original !== "function") return;
+      calls[method] = 0;
+      const own = Object.hasOwn(owner, method);
+      owner[method] = function (...args) {
+        calls[method]++;
+        return original.apply(this, args);
+      };
+      restore.push(() => {
+        if (own) owner[method] = original;
+        else delete owner[method];
+      });
     }
-    return rows;
+    wrap(app, "render");
+    for (const pack of game.packs.values()) {
+      wrap(pack, "getDocument");
+      wrap(pack, "getDocuments");
+    }
+    return () => restore.forEach((undo) => undo());
   }
 
-  function buildActions(mode) {
+  async function measure({ mode, samples, gearTotal }) {
+    const rows = [];
+    const actions = buildActions(mode, gearTotal);
+    const warmups = mode === "compact" ? 0 : mode === "level" ? 1 : 2;
+    if (!PerformanceObserver.supportedEntryTypes.includes("longtask")) throw Error("Long tasks unavailable.");
+    const calls = globalThis.__wfProfileCalls;
+    const restore = calls && trackCalls(calls);
+    let longTasks = 0;
+    const tasks = new PerformanceObserver((list) => { longTasks += list.getEntries().length; });
+    const sample = (measured) => async (name, action, correct) => {
+      await frame();
+      const rail = q(".wizard-rail");
+      const first = q(".option-row");
+      if (calls) for (const key of Object.keys(calls)) calls[key] = 0;
+      longTasks = 0;
+      tasks.observe({ type: "longtask" });
+      const start = performance.now();
+      await observe(action, correct);
+      const ready = performance.now() - start;
+      await frame();
+      await frame();
+      const present = performance.now() - start;
+      longTasks += tasks.takeRecords().length;
+      tasks.disconnect();
+      if (!correct()) throw Error("Stale result.");
+      if (name && measured) rows.push({
+        name, ready: +ready.toFixed(1), present: +present.toFixed(1),
+        shell: rail !== q(".wizard-rail"), rows: all(".option-row").length, firstReplaced: !!first && !first.isConnected,
+        longTasks, ...(calls && { calls: { ...calls } }),
+      });
+    };
+    try {
+      for (let i = -warmups; i < samples; i++) {
+        await actions(sample(i >= 0), i >= 0 ? rows : null);
+      }
+      return rows;
+    } finally {
+      tasks.disconnect();
+      restore?.();
+    }
+  }
+
+  // Measure the whole row (including quick-add), clipped by the viewport and every scroll container.
+  function fullyVisible(node) {
+    if (!node?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height || box.left < 0 || box.top < 0 ||
+        box.right > globalThis.innerWidth || box.bottom > globalThis.innerHeight) return false;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const bounds = parent.getBoundingClientRect();
+      const left = bounds.left + parent.clientLeft;
+      const top = bounds.top + parent.clientTop;
+      if (style.overflowY !== "visible" && (box.top < top - 1 || box.bottom > top + parent.clientHeight + 1)) return false;
+      if (style.overflowX !== "visible" && (box.left < left - 1 || box.right > left + parent.clientWidth + 1)) return false;
+    }
+    return true;
+  }
+
+  function compactLayout() {
+    const rows = all(".equipment-result-row");
+    if (!rows.length || !q(".equipment-cart-line")) throw Error("Missing populated catalogue.");
+    const review = q('[data-wayfinder-action="review-equipment-purchases"]');
+    return {
+      width: Math.round(app.element.getBoundingClientRect().width),
+      mounted: rows.length, fullyVisible: rows.filter(fullyVisible).length,
+      budgetVisible: fullyVisible(q(".equipment-purse-figures")),
+      reviewVisible: fullyVisible(review), reviewEnabled: !!review && !review.disabled,
+    };
+  }
+
+  function buildActions(mode, gearTotal) {
+    if (mode === "navigate") {
+      const steps = all(".step-link").map((node) => node.dataset.stepId);
+      const previous = steps[steps.indexOf(spellStep) - 1];
+      const full = count();
+      if (!previous || !onStep(spellStep)) throw Error("Missing previous wizard step.");
+      return async (sample) => {
+        await sample("previous", () => q('[data-wayfinder-action="previous-step"]').click(), () => onStep(previous));
+        await sample("next", () => q('[data-wayfinder-action="next-step"]').click(), () =>
+          onStep(spellStep) && count() === full && q(".option-row"));
+      };
+    }
+    if (mode === "ancestry") {
+      const human = () => all(".option-row").find((row) => row.querySelector(".option-name")?.textContent.trim() === "Human");
+      const ancestry = () => q(`.step-link[data-step-id="${ancestryStep}"]`);
+      const clear = () => q('[data-wayfinder-action="clear-option"]');
+      return async (sample) => {
+        const filtered = () => list()?.dataset.wayfinderRenderedQuery === "Human" && human();
+        if (!filtered()) await sample(null, () => input(q("[data-wayfinder-search]"), "Human"), filtered);
+        await sample("chooseHuman", () => human().querySelector(".option-select").click(), () =>
+          ancestry()?.classList.contains("complete") && onStep(all(".step-link")[1]?.dataset.stepId));
+        await sample("returnToAncestry", () => ancestry().click(), () =>
+          onStep(ancestryStep) && clear() && q(".preview-pane h4")?.textContent.trim() === "Human");
+        await sample("clearHuman", () => clear().click(), () =>
+          onStep(ancestryStep) && count() > 0 && !clear() && !ancestry().classList.contains("complete"));
+      };
+    }
     if (mode === "spell") {
       const menu = () => q('[data-wayfinder-filter-menu][data-filter-kind="source"] .picker-filter-trigger');
       const preview = () => q(".preview-pane h4")?.textContent.trim();
@@ -190,7 +297,6 @@ globalThis.__wfProfile = (() => {
     }
     if (mode === "gear") {
       const facet = () => q('[data-filter-key="availability"]');
-      const total = () => Number(q("[data-equipment-stable-host]")?.dataset.totalResults);
       const restricted = total();
       return async (sample) => {
         for (const on of [false, true]) {
@@ -200,19 +306,25 @@ globalThis.__wfProfile = (() => {
         }
       };
     }
-    if (mode === "buy") {
+    if (mode === "buy" || mode === "compact") {
       const uuid = dagger().dataset.sourceUuid;
       const remove = () => q('[data-wayfinder-action="remove-equipment-line"]');
       const buy = () => q('.equipment-detail [data-wayfinder-action="add-equipment-item"][data-funding="currency"]');
       const quick = () => q(`[data-equipment-quick-add][data-source-uuid="${uuid}"]`);
       const useQuick = !!quick();
-      return async (sample) => {
+      return async (sample, rows) => {
         if (!useQuick && buy()?.dataset.sourceUuid !== uuid) {
           await sample("inspect", () => dagger().click(), () => buy()?.dataset.sourceUuid === uuid);
         }
         await sample(useQuick ? "quickAdd" : "add", () => (useQuick ? quick() : buy()).click(),
           () => remove() && q("[data-wayfinder-equipment-quantity]") && q(".equipment-cart-copy strong")?.textContent === "Dagger");
-        await sample("remove", () => remove().click(), () => !remove() && dagger());
+        if (mode === "compact") {
+          await sample("showAll", () => input(q("[data-wayfinder-equipment-search]"), ""), () =>
+            gearHost()?.dataset.wayfinderRenderedQuery === "" && total() === gearTotal && remove() && q("[data-equipment-item]"));
+          rows.at(-1).layout = compactLayout();
+        } else {
+          await sample("remove", () => remove().click(), () => !remove() && dagger());
+        }
       };
     }
     if (mode !== "level") throw Error("Unknown action.");

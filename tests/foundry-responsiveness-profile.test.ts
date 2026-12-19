@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { profileOptions, summarize } from "../tools/foundry-interaction/run-responsiveness-profile.mjs";
+import {
+  instrumentScripts,
+  profileOptions,
+  summarize,
+} from "../tools/foundry-interaction/run-responsiveness-profile.mjs";
 
 const env = {
   FOUNDRY_INTERACTION_ALLOW_DESTRUCTIVE: "true",
@@ -45,11 +49,16 @@ describe("Foundry responsiveness profile", () => {
       ["--samples", "0"],
       ["--samples", "1.5"],
       ["--mode", "unknown"],
+      ["--mode", "compact", "--samples", "2"],
       ["--width", "320"],
     ]) {
       expect(() => profileOptions(invalid, env)).toThrow();
     }
     expect(profileOptions(["--mode", "boot"], env)).toMatchObject({ mode: "boot", samples: 1 });
+    expect(profileOptions(["--mode", "compact"], env)).toMatchObject({ samples: 1, width: 760, instrumentDev: false });
+    for (const mode of ["navigate", "ancestry"]) {
+      expect(profileOptions(["--mode", mode, "--instrument-dev"], env)).toMatchObject({ mode, instrumentDev: true });
+    }
     expect(profileOptions(["--samples", "12", "--width", "760"], env)).toMatchObject({
       mode: "spell",
       samples: 12,
@@ -57,9 +66,34 @@ describe("Foundry responsiveness profile", () => {
     });
   });
 
+  it("adds a single counter to each development function in memory", async () => {
+    const scripts = await instrumentScripts(".");
+    expect(scripts.size).toBe(3);
+    for (const [file, body] of scripts) {
+      const source = body.toString();
+      const probe =
+        / globalThis\.__wfProfileCalls\.(buildWayfinderAppPlan|getEffectiveBuildState|toPlainDocument)\+\+;/gu;
+      expect(source.match(probe)).toHaveLength(1);
+      expect(source.replace(probe, "")).toBe(readFileSync(file, "utf8"));
+    }
+  });
+
+  it("separates call medians, long-task totals and one-shot layout from action timing", () => {
+    const layout = { width: 760, fullyVisible: 3, budgetVisible: true, reviewVisible: false };
+    const result = summarize([
+      { name: "next", longTasks: 1, calls: { getDocument: 3, render: 1 } },
+      { name: "next", longTasks: 2, calls: { getDocument: 1, render: 2 } },
+      { name: "showAll", layout, longTasks: 0 },
+    ]);
+    expect(result.next).toMatchObject({ calls50: { getDocument: 1, render: 1 }, longTasks: 3 });
+    expect(result.showAll).toMatchObject({ layout, longTasks: 0 });
+    expect(result.showAll).not.toHaveProperty("calls50");
+  });
+
   it("checks world and GM access before creating the actor or cleaning up", async () => {
     const { driver, game, actor, create } = harness();
     await expect(driver.create({ ...args, world: "different" })).rejects.toThrow(/world/);
+    await expect(driver.create({ ...args, instrumentDev: true })).rejects.toThrow(/counters/);
     game.user.isGM = false;
     await expect(driver.create(args)).rejects.toThrow(/user/);
     await expect(driver.cleanup(args)).rejects.toThrow(/user/);

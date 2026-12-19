@@ -32,6 +32,9 @@ export class ActorRenderFoundationCache {
         this.#entries.set(actor, { key, revision, pending, value: null });
         return pending;
     }
+    holds(actor, value) {
+        return this.#entries.get(actor)?.value === value;
+    }
     invalidate(actor) {
         this.#entries.delete(actor);
     }
@@ -39,6 +42,8 @@ export class ActorRenderFoundationCache {
 export const actorRenderFoundationCache = new ActorRenderFoundationCache();
 /** Commands need the plan before they need pane readiness. Share both only within the same projection. */
 export function resolveActorPlanRevision(input, build) {
+    const key = buildActorRenderFoundationKey(input);
+    const recovery = hasApplyRecoveryState(input.draft);
     const start = async () => {
         const draft = cloneData(input.draft);
         const recentlyInvalidatedStepIds = new Set(input.recentlyInvalidatedStepIds);
@@ -50,8 +55,16 @@ export function resolveActorPlanRevision(input, build) {
             projection: createEditingProjection(input.actor, draft, editing.plan.steps, input.snapshot.skillRanks, documents),
             draft,
             recentlyInvalidatedStepIds,
+            isCurrent(current) {
+                return (current.actor === input.actor &&
+                    (recovery || actorRenderFoundationCache.holds(input.actor, this)) &&
+                    key === buildActorRenderFoundationKey(current));
+            },
             resolveFoundation(assemble) {
                 foundation ??= assemble().catch((error) => {
+                    // A failed assembly may have cached a missing source. Retry with fresh documents.
+                    if (actorRenderFoundationCache.holds(input.actor, this))
+                        actorRenderFoundationCache.invalidate(input.actor);
                     foundation = undefined;
                     throw error;
                 });
@@ -59,11 +72,11 @@ export function resolveActorPlanRevision(input, build) {
             },
         };
     };
-    if (hasApplyRecoveryState(input.draft)) {
+    if (recovery) {
         actorRenderFoundationCache.invalidate(input.actor);
         return start();
     }
-    return actorRenderFoundationCache.resolve(input.actor, buildActorRenderFoundationKey(input), start);
+    return actorRenderFoundationCache.resolve(input.actor, key, start);
 }
 export function buildActorRenderFoundationKey(input) {
     return stableJson({
@@ -94,6 +107,8 @@ function actorBuildMaterial(actor, snapshot) {
     return {
         snapshot,
         system: candidate._source?.system ?? candidate.system ?? null,
+        preparedLanguages: candidate.system?.details?.languages?.value,
+        preparedBoosts: candidate.system?.build?.attributes?.boosts,
         flags: buildRelevantActorFlags(candidate._source?.flags ?? candidate.flags),
         items: actorItemSources(candidate.items),
     };

@@ -72,15 +72,50 @@ describe("editing plan revisions", () => {
       }),
       nonEquipmentEvaluations: new Map(),
     }));
-    await expect(
-      after.resolveFoundation(async () => {
-        throw new Error("retry");
-      })
-    ).rejects.toThrow("retry");
     const [first, second] = await Promise.all([after.resolveFoundation(assemble), render.resolveFoundation(assemble)]);
     expect(first).toBe(second);
     expect(assemble).toHaveBeenCalledOnce();
     expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries an unavailable foundation without evicting a newer successful revision", async () => {
+    const { input, resolve } = editingFixture();
+    const first = await resolve();
+    const reject = async (): Promise<never> => {
+      throw new Error("source unavailable");
+    };
+    await expect(first.resolveFoundation(reject)).rejects.toThrow("source unavailable");
+    expect(first.isCurrent(input)).toBe(false);
+    const second = await resolve();
+    expect(second.projection).not.toBe(first.projection);
+    const gate = deferred<void>();
+    const stale = second.resolveFoundation(async () => {
+      await gate.promise;
+      return reject();
+    });
+    input.sourceGeneration++;
+    expect(second.isCurrent(input)).toBe(false);
+    const third = await resolve();
+    gate.resolve();
+    await expect(stale).rejects.toThrow("source unavailable");
+    expect(await resolve()).toBe(third);
+    expect(third.isCurrent(input)).toBe(true);
+  });
+
+  it("checks prepared actor data, in-place changes and pack generation before reconciliation", async () => {
+    const { input, resolve } = editingFixture();
+    const initial = await resolve();
+    input.actor.system.details.languages.value.push("elven");
+    expect(initial.isCurrent(input)).toBe(false);
+    const languages = await resolve();
+    input.actor.system.build.attributes.boosts = { 1: ["str"] };
+    expect(languages.isCurrent(input)).toBe(false);
+    const boosts = await resolve();
+    input.draft.boosts.class.keyAbility = "cha";
+    expect(boosts.isCurrent(input)).toBe(false);
+    const choices = await resolve();
+    input.sourceGeneration++;
+    expect(choices.isCurrent(input)).toBe(false);
   });
 
   it("captures the draft before the first await and isolates edits while the old build is pending", async () => {

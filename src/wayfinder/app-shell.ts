@@ -744,9 +744,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     const snapshot = inspectActor(this.actor);
     const draft = this.#ensureDraft(snapshot.level);
     const state = normalizeState(this.actor.getFlag(MODULE_ID, "state"));
-    const resolveFoundation = async (): Promise<ActorRenderFoundation> => {
+    const resolveFoundation = async () => {
       const revision = await this.#editingRevision(snapshot, draft);
-      return revision.resolveFoundation(async () => {
+      const foundation: ActorRenderFoundation = await revision.resolveFoundation(async () => {
         const { plan, draft, recentlyInvalidatedStepIds, projection } = revision;
         const [effectiveBuildState, skillProgression] = await Promise.all([
           projection.effectiveBuildState(),
@@ -774,8 +774,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         );
         return { plan, projection, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
       });
+      // A completed render may have been overtaken by a queued edit or refreshed pack.
+      const isCurrent = () => this.#draft === draft && revision.isCurrent(this.#editingInputs());
+      return { ...foundation, isCurrent };
     };
     let foundation = await resolveFoundation();
+    if (!foundation.isCurrent()) return this._prepareContext(options);
     let { plan } = foundation;
     this.#cachedRenderPlan = plan;
     // Showing a conflict or reloading an explicitly reviewed draft must never trigger a save.
@@ -792,13 +796,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#statusNote = "Wayfinder removed spell choices and player attestations from vanished steps.";
         this.#draftDidChange();
         foundation = await resolveFoundation();
+        if (!foundation.isCurrent()) return this._prepareContext(options);
         plan = foundation.plan;
         this.#cachedRenderPlan = plan;
       }
     }
-    if (canReconcile() && (await this.#synchronizeNativeClassGrantAuthority(plan.steps))) {
+    if (canReconcile() && (await this.#synchronizeNativeClassGrantAuthority(plan.steps, foundation.isCurrent))) {
       this.#draftDidChange();
       foundation = await resolveFoundation();
+      if (!foundation.isCurrent()) return this._prepareContext(options);
       plan = foundation.plan;
       this.#cachedRenderPlan = plan;
     }
@@ -2095,26 +2101,29 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     return buildPreview(...args);
   }
 
-  #editingRevision(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
-    return resolveActorPlanRevision(
-      {
-        actor: this.actor,
-        snapshot,
-        draft,
-        recentlyInvalidatedStepIds: this.#recentlyInvalidatedStepIds,
-        settings: {
-          extraPacks: getExtraPackSetting(),
-          spellRarityCeiling: getSpellRarityCeilingSetting(),
-          locale: String(game.i18n.lang ?? ""),
-          ...buildActorRenderFoundationLanguageSettings(
-            CONFIG.PF2E.languages,
-            game.pf2e?.settings?.campaign?.languages?.unavailable
-          ),
-        },
-        sourceGeneration: getPackSourceGeneration(),
+  #editingInputs(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+    return {
+      actor: this.actor,
+      snapshot,
+      draft,
+      recentlyInvalidatedStepIds: this.#recentlyInvalidatedStepIds,
+      settings: {
+        extraPacks: getExtraPackSetting(),
+        spellRarityCeiling: getSpellRarityCeilingSetting(),
+        locale: String(game.i18n.lang ?? ""),
+        ...buildActorRenderFoundationLanguageSettings(
+          CONFIG.PF2E.languages,
+          game.pf2e?.settings?.campaign?.languages?.unavailable
+        ),
       },
-      async (snapshotDraft, projection) => ({ plan: await this._buildRenderPlan(snapshot, snapshotDraft, projection) })
-    );
+      sourceGeneration: getPackSourceGeneration(),
+    };
+  }
+
+  #editingRevision(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+    return resolveActorPlanRevision(this.#editingInputs(snapshot, draft), async (snapshotDraft, projection) => ({
+      plan: await this._buildRenderPlan(snapshot, snapshotDraft, projection),
+    }));
   }
 
   // Target-level proposals and Apply (including recovery) must always build from the supplied candidate.
@@ -3321,7 +3330,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
   }
 
-  async #synchronizeNativeClassGrantAuthority(steps: readonly PendingStep[]): Promise<boolean> {
+  async #synchronizeNativeClassGrantAuthority(
+    steps: readonly PendingStep[],
+    isCurrent?: () => boolean
+  ): Promise<boolean> {
     const draft = this.#requireDraft();
     const acquisition = draft.acquisition;
     if (!acquisition || hasApplyRecoveryState(draft)) return false;
@@ -3333,6 +3345,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#draftPersistence.conflicted ||
       this.#requireDraft() !== draft ||
       draft.acquisition !== acquisition ||
+      (isCurrent && !isCurrent()) ||
       draftFingerprint(draft) !== fingerprint
     )
       return false;

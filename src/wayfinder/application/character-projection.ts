@@ -23,7 +23,7 @@ function sharedRead<Input, Value>(key: (input: Input) => string, read: (input: I
   return (input: Input): Promise<Value> => {
     const id = key(input);
     const existing = reads.get(id);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
     const pending = read(input).catch((error: unknown) => {
       reads.delete(id);
       throw error;

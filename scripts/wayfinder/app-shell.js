@@ -390,7 +390,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         const state = normalizeState(this.actor.getFlag(MODULE_ID, "state"));
         const resolveFoundation = async () => {
             const revision = await this.#editingRevision(snapshot, draft);
-            return revision.resolveFoundation(async () => {
+            const foundation = await revision.resolveFoundation(async () => {
                 const { plan, draft, recentlyInvalidatedStepIds, projection } = revision;
                 const [effectiveBuildState, skillProgression] = await Promise.all([
                     projection.effectiveBuildState(),
@@ -403,8 +403,13 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                     ])));
                 return { plan, projection, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
             });
+            // A completed render may have been overtaken by a queued edit or refreshed pack.
+            const isCurrent = () => this.#draft === draft && revision.isCurrent(this.#editingInputs());
+            return { ...foundation, isCurrent };
         };
         let foundation = await resolveFoundation();
+        if (!foundation.isCurrent())
+            return this._prepareContext(options);
         let { plan } = foundation;
         this.#cachedRenderPlan = plan;
         // Showing a conflict or reloading an explicitly reviewed draft must never trigger a save.
@@ -418,13 +423,17 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 this.#statusNote = "Wayfinder removed spell choices and player attestations from vanished steps.";
                 this.#draftDidChange();
                 foundation = await resolveFoundation();
+                if (!foundation.isCurrent())
+                    return this._prepareContext(options);
                 plan = foundation.plan;
                 this.#cachedRenderPlan = plan;
             }
         }
-        if (canReconcile() && (await this.#synchronizeNativeClassGrantAuthority(plan.steps))) {
+        if (canReconcile() && (await this.#synchronizeNativeClassGrantAuthority(plan.steps, foundation.isCurrent))) {
             this.#draftDidChange();
             foundation = await resolveFoundation();
+            if (!foundation.isCurrent())
+                return this._prepareContext(options);
             plan = foundation.plan;
             this.#cachedRenderPlan = plan;
         }
@@ -1566,8 +1575,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     _buildRenderPreview(...args) {
         return buildPreview(...args);
     }
-    #editingRevision(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
-        return resolveActorPlanRevision({
+    #editingInputs(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+        return {
             actor: this.actor,
             snapshot,
             draft,
@@ -1579,7 +1588,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 ...buildActorRenderFoundationLanguageSettings(CONFIG.PF2E.languages, game.pf2e?.settings?.campaign?.languages?.unavailable),
             },
             sourceGeneration: getPackSourceGeneration(),
-        }, async (snapshotDraft, projection) => ({ plan: await this._buildRenderPlan(snapshot, snapshotDraft, projection) }));
+        };
+    }
+    #editingRevision(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+        return resolveActorPlanRevision(this.#editingInputs(snapshot, draft), async (snapshotDraft, projection) => ({
+            plan: await this._buildRenderPlan(snapshot, snapshotDraft, projection),
+        }));
     }
     // Target-level proposals and Apply (including recovery) must always build from the supplied candidate.
     async #buildPlan(snapshot = inspectActor(this.actor), draft = this.#requireDraft(), projection = createCharacterProjection(this.actor, draft)) {
@@ -2588,7 +2602,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             await this.render(false);
         }
     }
-    async #synchronizeNativeClassGrantAuthority(steps) {
+    async #synchronizeNativeClassGrantAuthority(steps, isCurrent) {
         const draft = this.#requireDraft();
         const acquisition = draft.acquisition;
         if (!acquisition || hasApplyRecoveryState(draft))
@@ -2600,6 +2614,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             this.#draftPersistence.conflicted ||
             this.#requireDraft() !== draft ||
             draft.acquisition !== acquisition ||
+            (isCurrent && !isCurrent()) ||
             draftFingerprint(draft) !== fingerprint)
             return false;
         draft.acquisition = result.acquisition;

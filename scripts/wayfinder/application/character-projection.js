@@ -19,7 +19,7 @@ function sharedRead(key, read) {
     return (input) => {
         const id = key(input);
         const existing = reads.get(id);
-        if (existing)
+        if (existing !== undefined)
             return existing;
         const pending = read(input).catch((error) => {
             reads.delete(id);

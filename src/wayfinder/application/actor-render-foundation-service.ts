@@ -1,5 +1,6 @@
 import type { EffectiveBuildState } from "../../build-state.js";
 import { MODULE_ID } from "../../constants.js";
+import { cloneData } from "../../shared/cloning.js";
 import type { ActorSnapshot, DraftState, ProgressionPlan } from "../../types.js";
 import type { SkillProgression } from "../domain/skill-progression.js";
 import type { WayfinderStepEvaluation } from "../domain/step-evaluation.js";
@@ -48,24 +49,23 @@ export class ActorRenderFoundationCache<Value> {
     }
 
     const revision = (current?.revision ?? 0) + 1;
-    const pending: Promise<Value> = Promise.resolve()
-      .then(build)
-      .then(
-        (value) => {
-          const latest = this.#entries.get(actor);
-          if (latest?.key === key && latest.revision === revision && latest.pending === pending) {
-            this.#entries.set(actor, { key, revision, pending: null, value });
-          }
-          return value;
-        },
-        (error: unknown) => {
-          const latest = this.#entries.get(actor);
-          if (latest?.key === key && latest.revision === revision && latest.pending === pending) {
-            this.#entries.delete(actor);
-          }
-          throw error;
+    // Capture the inputs for this key synchronously, before a queued edit can mutate them.
+    const pending: Promise<Value> = build().then(
+      (value) => {
+        const latest = this.#entries.get(actor);
+        if (latest?.key === key && latest.revision === revision && latest.pending === pending) {
+          this.#entries.set(actor, { key, revision, pending: null, value });
         }
-      );
+        return value;
+      },
+      (error: unknown) => {
+        const latest = this.#entries.get(actor);
+        if (latest?.key === key && latest.revision === revision && latest.pending === pending) {
+          this.#entries.delete(actor);
+        }
+        throw error;
+      }
+    );
     this.#entries.set(actor, { key, revision, pending, value: null });
     return pending;
   }
@@ -75,7 +75,47 @@ export class ActorRenderFoundationCache<Value> {
   }
 }
 
-export const actorRenderFoundationCache = new ActorRenderFoundationCache<ActorRenderFoundation>();
+interface ActorEditingPlan {
+  readonly plan: ProgressionPlan;
+}
+
+interface ActorPlanRevision extends ActorEditingPlan {
+  readonly draft: DraftState;
+  readonly recentlyInvalidatedStepIds: ReadonlySet<string>;
+  resolveFoundation(build: () => Promise<ActorRenderFoundation>): Promise<ActorRenderFoundation>;
+}
+
+export const actorRenderFoundationCache = new ActorRenderFoundationCache<ActorPlanRevision>();
+
+/** Commands need the plan before they need pane readiness. Share both only within the same projection. */
+export function resolveActorPlanRevision(
+  input: ActorRenderFoundationKeyInput,
+  build: (draft: DraftState) => Promise<ActorEditingPlan>
+): Promise<ActorPlanRevision> {
+  const start = async (): Promise<ActorPlanRevision> => {
+    const draft = cloneData(input.draft);
+    const recentlyInvalidatedStepIds = new Set(input.recentlyInvalidatedStepIds);
+    const editing = await build(draft);
+    let foundation: Promise<ActorRenderFoundation> | undefined;
+    return {
+      ...editing,
+      draft,
+      recentlyInvalidatedStepIds,
+      resolveFoundation(assemble) {
+        foundation ??= assemble().catch((error: unknown) => {
+          foundation = undefined;
+          throw error;
+        });
+        return foundation;
+      },
+    };
+  };
+  if (hasApplyRecoveryState(input.draft)) {
+    actorRenderFoundationCache.invalidate(input.actor);
+    return start();
+  }
+  return actorRenderFoundationCache.resolve(input.actor, buildActorRenderFoundationKey(input), start);
+}
 
 export function buildActorRenderFoundationKey(input: ActorRenderFoundationKeyInput): string {
   return stableJson({

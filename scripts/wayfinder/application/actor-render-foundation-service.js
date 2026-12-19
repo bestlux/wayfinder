@@ -1,4 +1,5 @@
 import { MODULE_ID } from "../../constants.js";
+import { cloneData } from "../../shared/cloning.js";
 import { importedHistorySuppressesEquipment } from "../plan-service.js";
 import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
 export const ACTOR_RENDER_FOUNDATION_SCHEMA = "wayfinder-actor-render-foundation-v1";
@@ -13,9 +14,8 @@ export class ActorRenderFoundationCache {
                 return current.pending;
         }
         const revision = (current?.revision ?? 0) + 1;
-        const pending = Promise.resolve()
-            .then(build)
-            .then((value) => {
+        // Capture the inputs for this key synchronously, before a queued edit can mutate them.
+        const pending = build().then((value) => {
             const latest = this.#entries.get(actor);
             if (latest?.key === key && latest.revision === revision && latest.pending === pending) {
                 this.#entries.set(actor, { key, revision, pending: null, value });
@@ -36,6 +36,32 @@ export class ActorRenderFoundationCache {
     }
 }
 export const actorRenderFoundationCache = new ActorRenderFoundationCache();
+/** Commands need the plan before they need pane readiness. Share both only within the same projection. */
+export function resolveActorPlanRevision(input, build) {
+    const start = async () => {
+        const draft = cloneData(input.draft);
+        const recentlyInvalidatedStepIds = new Set(input.recentlyInvalidatedStepIds);
+        const editing = await build(draft);
+        let foundation;
+        return {
+            ...editing,
+            draft,
+            recentlyInvalidatedStepIds,
+            resolveFoundation(assemble) {
+                foundation ??= assemble().catch((error) => {
+                    foundation = undefined;
+                    throw error;
+                });
+                return foundation;
+            },
+        };
+    };
+    if (hasApplyRecoveryState(input.draft)) {
+        actorRenderFoundationCache.invalidate(input.actor);
+        return start();
+    }
+    return actorRenderFoundationCache.resolve(input.actor, buildActorRenderFoundationKey(input), start);
+}
 export function buildActorRenderFoundationKey(input) {
     return stableJson({
         schema: input.planSchema ?? ACTOR_RENDER_FOUNDATION_SCHEMA,

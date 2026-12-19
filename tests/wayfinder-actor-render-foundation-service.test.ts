@@ -1,15 +1,125 @@
 import { describe, expect, it, vi } from "vitest";
 import { inspectActor } from "../src/actor-inspector";
+import { getEffectiveBuildState } from "../src/build-state";
 import { MODULE_ID } from "../src/constants";
 import { createEmptyDraft } from "../src/draft-service";
 import { getPackSourceGeneration, invalidatePackSourceCaches } from "../src/pack/access";
+import { buildProgressionPlan } from "../src/progression";
 import type { DraftState } from "../src/types";
 import {
   ActorRenderFoundationCache,
+  actorRenderFoundationCache,
   buildActorRenderFoundationKey,
   buildActorRenderFoundationLanguageSettings,
+  resolveActorPlanRevision,
 } from "../src/wayfinder/application/actor-render-foundation-service";
+import { StepNavigation } from "../src/wayfinder/application/step-navigation";
+import { compileSkillProgression } from "../src/wayfinder/domain/skill-progression";
 import { acquisitionFixture } from "./fixtures/acquisition-fixture";
+
+describe("editing plan revisions", () => {
+  it("shares a plan across navigation, dependent checks and rendering until an edit changes the inputs", async () => {
+    const { input, build, resolve } = editingFixture();
+    const initial = await resolve();
+    let active = initial.plan.steps[0]!.id;
+    const navigation = new StepNavigation({
+      activeStepId: () => active,
+      buildPlan: async () => (await resolve()).plan,
+      activate: (id) => {
+        active = id;
+      },
+    });
+    expect(await navigation.arrow(active, 1)).toBe(true);
+    expect(await navigation.arrow(active, -1)).toBe(true);
+    expect(build).toHaveBeenCalledOnce();
+
+    const origin = navigation.capture(active);
+    input.draft.boosts.class.keyAbility = "str";
+    const after = await resolve();
+    expect(await navigation.advance(origin)).toBe(true);
+    const render = await resolve();
+    expect(render).toBe(after);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(initial.draft.boosts.class.keyAbility).toBeNull();
+
+    const assemble = vi.fn(async () => ({
+      plan: after.plan,
+      effectiveBuildState: await getEffectiveBuildState({ items: [] }, after.draft),
+      skillProgression: compileSkillProgression({
+        draft: after.draft,
+        steps: after.plan.steps,
+        baselineRanks: {},
+        validSkillSlugs: new Set(),
+        mode: "editing",
+      }),
+      nonEquipmentEvaluations: new Map(),
+    }));
+    await expect(
+      after.resolveFoundation(async () => {
+        throw new Error("retry");
+      })
+    ).rejects.toThrow("retry");
+    const [first, second] = await Promise.all([after.resolveFoundation(assemble), render.resolveFoundation(assemble)]);
+    expect(first).toBe(second);
+    expect(assemble).toHaveBeenCalledOnce();
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it("captures the draft before the first await and isolates edits while the old build is pending", async () => {
+    const { input, resolve } = editingFixture();
+    const gate = deferred<void>();
+    const first = resolveActorPlanRevision(input, async (draft) => {
+      await gate.promise;
+      return { plan: buildProgressionPlan(input.snapshot, draft.targetLevel) };
+    });
+    input.draft.targetLevel = 5;
+    input.recentlyInvalidatedStepIds.add("ability-boosts-level-1");
+    const current = await resolve();
+    gate.resolve();
+    const old = await first;
+    expect(old.plan.targetLevel).toBe(1);
+    expect(old.recentlyInvalidatedStepIds.size).toBe(0);
+    expect(current.plan.targetLevel).toBe(5);
+    expect(await resolve()).toBe(current);
+    input.recentlyInvalidatedStepIds.clear();
+    expect(await resolve()).not.toBe(current);
+  });
+
+  it("honors explicit reload, actor item edits, gradual boosts, pack changes and recovery boundaries", async () => {
+    const { input, resolve } = editingFixture();
+    const previous = await resolve();
+    actorRenderFoundationCache.invalidate(input.actor);
+    const reset = await resolve();
+    expect(reset).not.toBe(previous);
+    input.actor.items.contents.push({ _source: { _id: "new" } });
+    const withItem = await resolve();
+    expect(withItem).not.toBe(reset);
+    input.snapshot.gradualBoostsEnabled = !input.snapshot.gradualBoostsEnabled;
+    const gradual = await resolve();
+    expect(gradual).not.toBe(withItem);
+    input.sourceGeneration++;
+    const editing = await resolve();
+    expect(editing).not.toBe(gradual);
+    input.draft.applyAttemptStepIds.push("ability-boosts-level-1");
+    expect(await resolve()).not.toBe(await resolve());
+    input.draft.applyAttemptStepIds = [];
+    expect(await resolve()).not.toBe(editing);
+  });
+});
+
+function editingFixture() {
+  const actor = actorFixture();
+  const input = {
+    actor,
+    snapshot: inspectActor(actor),
+    draft: createEmptyDraft(1),
+    recentlyInvalidatedStepIds: new Set<string>(),
+    settings: {},
+    sourceGeneration: 0,
+  };
+  const build = vi.fn(async (draft: DraftState) => ({ plan: buildProgressionPlan(input.snapshot, draft.targetLevel) }));
+  return { input, build, resolve: () => resolveActorPlanRevision(input, build) };
+}
 
 describe("actor render foundation cache", () => {
   it("reuses one actor-bound foundation across close, reopen, and equipment-only draft changes", async () => {

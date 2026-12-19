@@ -31,7 +31,7 @@ describe("wayfinder scoped picker search rendering", () => {
     const prepare = sourceBetween("async _prepareContext", "_replaceHTML(");
     const partialBranch = prepare.indexOf("const pickerRequest = pickerSearchRequest(options);");
     const actorInspection = prepare.indexOf("const snapshot = inspectActor(this.actor);");
-    const planBuild = prepare.indexOf("this._buildRenderPlan(snapshot, draft)");
+    const planBuild = prepare.indexOf("this.#editingRevision(snapshot, draft)");
 
     expect(partialBranch).toBeGreaterThanOrEqual(0);
     expect(actorInspection).toBeGreaterThan(partialBranch);

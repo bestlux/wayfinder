@@ -47,6 +47,7 @@ describe("starting equipment search isolation", () => {
     );
     expect(scopedEquipmentPrepare).toContain('wayfinderRenderScope: "equipment"');
     expect(scopedEquipmentPrepare).not.toContain("this._buildRenderPlan");
+    expect(scopedEquipmentPrepare).not.toContain("this.#editingRevision");
     expect(scopedEquipmentPrepare).not.toContain("buildWayfinderContext");
   });
 
@@ -58,7 +59,8 @@ describe("starting equipment search isolation", () => {
     expect(prepare).toMatch(/step\.kind === "starting-equipment"\s*\? \[\]/);
     expect(prepare).toContain('if (step.kind === "starting-equipment")');
     expect(prepare).toContain("withPhysicalGrantCoverageReadiness(");
-    expect(prepare).toContain("...buildActorRenderFoundationLanguageSettings(");
+    expect(prepare).toContain("this.#editingRevision(snapshot, draft)");
+    expect(appShell).toContain("...buildActorRenderFoundationLanguageSettings(");
     expect(prepare).toContain("await this.#buildActivePane(");
     expect(prepare.indexOf("withPhysicalGrantCoverageReadiness(")).toBeLessThan(
       prepare.indexOf("await this.#buildActivePane(")

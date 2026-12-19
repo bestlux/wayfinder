@@ -66,8 +66,8 @@ import {
 import {
   type ActorRenderFoundation,
   actorRenderFoundationCache,
-  buildActorRenderFoundationKey,
   buildActorRenderFoundationLanguageSettings,
+  resolveActorPlanRevision,
 } from "./application/actor-render-foundation-service.js";
 import {
   assertApplyCandidateCurrent,
@@ -223,7 +223,7 @@ import {
   buildWayfinderContext,
   type WayfinderTemplateContext,
 } from "./application/wayfinder-context-service.js";
-import { buildWayfinderAppPlan, findPlanStepBySlotId } from "./application/wayfinder-plan-builder-service.js";
+import { buildWayfinderAppPlan } from "./application/wayfinder-plan-builder-service.js";
 import { ensureWayfinderTemplatesLoaded } from "./application/wayfinder-template-service.js";
 import { findCurrencyCartAggregationTargets } from "./domain/acquisition-aggregation.js";
 import {
@@ -432,7 +432,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   #activeStepId: string | null = null;
   #navigation = new StepNavigation({
     activeStepId: () => this.#activeStepId,
-    buildPlan: () => this.#buildPlan(),
+    buildPlan: async () => (await this.#editingRevision()).plan,
     activate: (stepId) => {
       this.#activeStepId = stepId;
     },
@@ -738,58 +738,42 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     const snapshot = inspectActor(this.actor);
     const draft = this.#ensureDraft(snapshot.level);
     const state = normalizeState(this.actor.getFlag(MODULE_ID, "state"));
-    const resolveFoundation = (): Promise<ActorRenderFoundation> =>
-      actorRenderFoundationCache.resolve(
-        this.actor,
-        buildActorRenderFoundationKey({
-          actor: this.actor,
-          snapshot,
-          draft,
-          recentlyInvalidatedStepIds: this.#recentlyInvalidatedStepIds,
-          settings: {
-            extraPacks: getExtraPackSetting(),
-            spellRarityCeiling: getSpellRarityCeilingSetting(),
-            locale: String(game.i18n.lang ?? ""),
-            ...buildActorRenderFoundationLanguageSettings(
-              CONFIG.PF2E.languages,
-              game.pf2e?.settings?.campaign?.languages?.unavailable
-            ),
-          },
-          sourceGeneration: getPackSourceGeneration(),
-        }),
-        async () => {
-          const plan = await this._buildRenderPlan(snapshot, draft);
-          const effectiveBuildState = await getEffectiveBuildState(this.actor, draft);
-          const skillProgression = await compileSkillPaneProgression(draft, {
-            actorDocuments: listActorItems(this.actor),
-            baseSkillRanks: snapshot.skillRanks,
-            steps: plan.steps,
-            resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
-            resolveSelectionDocument: fetchSelectionDocument,
-            localize: (value) => game.i18n.localize(value),
-            mode: hasApplyRecoveryState(draft) ? "recovery" : "editing",
-          });
-          const nonEquipmentEvaluations = new Map(
-            await Promise.all(
-              plan.steps.flatMap((step) =>
-                step.kind === "starting-equipment"
-                  ? []
-                  : [
-                      this.#evaluateStep(
-                        step,
-                        effectiveBuildState,
-                        draft,
-                        plan.steps,
-                        snapshot.skillRanks,
-                        skillProgression
-                      ).then((evaluation) => [step.id, evaluation] as const),
-                    ]
-              )
+    const resolveFoundation = async (): Promise<ActorRenderFoundation> => {
+      const revision = await this.#editingRevision(snapshot, draft);
+      return revision.resolveFoundation(async () => {
+        const { plan, draft, recentlyInvalidatedStepIds } = revision;
+        const effectiveBuildState = await getEffectiveBuildState(this.actor, draft);
+        const skillProgression = await compileSkillPaneProgression(draft, {
+          actorDocuments: listActorItems(this.actor),
+          baseSkillRanks: snapshot.skillRanks,
+          steps: plan.steps,
+          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
+          resolveSelectionDocument: fetchSelectionDocument,
+          localize: (value) => game.i18n.localize(value),
+          mode: hasApplyRecoveryState(draft) ? "recovery" : "editing",
+        });
+        const nonEquipmentEvaluations = new Map(
+          await Promise.all(
+            plan.steps.flatMap((step) =>
+              step.kind === "starting-equipment"
+                ? []
+                : [
+                    this.#evaluateStep(
+                      step,
+                      effectiveBuildState,
+                      draft,
+                      plan.steps,
+                      snapshot.skillRanks,
+                      skillProgression,
+                      recentlyInvalidatedStepIds
+                    ).then((evaluation) => [step.id, evaluation] as const),
+                  ]
             )
-          );
-          return { plan, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
-        }
-      );
+          )
+        );
+        return { plan, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
+      });
+    };
     let foundation = await resolveFoundation();
     let { plan } = foundation;
     this.#cachedRenderPlan = plan;
@@ -2100,6 +2084,29 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     return buildPreview(...args);
   }
 
+  #editingRevision(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+    return resolveActorPlanRevision(
+      {
+        actor: this.actor,
+        snapshot,
+        draft,
+        recentlyInvalidatedStepIds: this.#recentlyInvalidatedStepIds,
+        settings: {
+          extraPacks: getExtraPackSetting(),
+          spellRarityCeiling: getSpellRarityCeilingSetting(),
+          locale: String(game.i18n.lang ?? ""),
+          ...buildActorRenderFoundationLanguageSettings(
+            CONFIG.PF2E.languages,
+            game.pf2e?.settings?.campaign?.languages?.unavailable
+          ),
+        },
+        sourceGeneration: getPackSourceGeneration(),
+      },
+      async (snapshotDraft) => ({ plan: await this._buildRenderPlan(snapshot, snapshotDraft) })
+    );
+  }
+
+  // Target-level proposals and Apply (including recovery) must always build from the supplied candidate.
   async #buildPlan(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
     return buildWayfinderAppPlan({
       actor: this.actor,
@@ -2111,18 +2118,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     });
   }
 
-  async #findPlanStepBySlotId(slotId: string, snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
-    return findPlanStepBySlotId(
-      {
-        actor: this.actor,
-        snapshot,
-        draft,
-        resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
-        resolveArcaneSchoolDocument: () => this.#resolveDraftOrActorArcaneSchoolDocument(draft),
-        localize: (value) => game.i18n.localize(value),
-      },
-      slotId
-    );
+  async #findPlanStepBySlotId(slotId: string) {
+    const { plan } = await this.#editingRevision();
+    return plan.steps.find((step) => step.slotId === slotId) ?? null;
   }
 
   async #resolveActiveStep(
@@ -2808,7 +2806,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = null;
     const snapshot = inspectActor(this.actor);
     const draft = this.#requireDraft();
-    const plan = await this.#buildPlan(snapshot, draft);
+    const { plan } = await this.#editingRevision(snapshot, draft);
     const invalidation = this.#selectionInvalidationService(draft);
     const step = plan.steps.find((entry) => entry.id === stepId);
     if (!step) {
@@ -2945,7 +2943,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = null;
     const step = await this.#findPlanStepBySlotId(stepId);
     return selectSingletonChoiceValue(this.#selectionCommandState(), step ?? null, value, {
-      buildPlan: () => this.#buildPlan(),
+      buildPlan: async () => (await this.#editingRevision()).plan,
     });
   }
 
@@ -2985,7 +2983,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = null;
     const draft = this.#requireDraft();
     const snapshot = inspectActor(this.actor);
-    const plan = await this.#buildPlan(snapshot, draft);
+    const { plan } = await this.#editingRevision(snapshot, draft);
     const step = plan.steps.find((entry) => entry.id === stepId) ?? null;
     return setSpellChoiceSelection(this.#selectionCommandState(draft), step ?? null, rawValue, intent, {
       resolveSelection: async (value, selectionStep) => {
@@ -3038,7 +3036,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   async #toggleSpellRarityAccess(stepId: string): Promise<void> {
     this.#statusNote = null;
     const draft = this.#requireDraft();
-    const plan = await this.#buildPlan(inspectActor(this.actor), draft);
+    const { plan } = await this.#editingRevision(inspectActor(this.actor), draft);
     const step = plan.steps.find((entry) => entry.id === stepId);
     if (!step) {
       return;
@@ -3098,7 +3096,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   async #removeSpellRarityAttestation(stepId: string): Promise<void> {
     this.#statusNote = null;
     const draft = this.#requireDraft();
-    const step = (await this.#buildPlan(inspectActor(this.actor), draft)).steps.find((entry) => entry.id === stepId);
+    const { plan } = await this.#editingRevision(inspectActor(this.actor), draft);
+    const step = plan.steps.find((entry) => entry.id === stepId);
     if (!step) return;
     const attestation = draft.spellRarityAttestations[step.slotId];
     if (!attestation) return;
@@ -3176,7 +3175,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
 
   async #syncDependentChoicesAfterBuildChange(): Promise<void> {
     const effectiveBuildState = await getEffectiveBuildState(this.actor, this.#requireDraft());
-    const plan = await this.#buildPlan();
+    const { plan } = await this.#editingRevision();
     const baseSkillRanks = inspectActor(this.actor).skillRanks;
     const trainingChanged = await synchronizeDependentSkillTrainingChoices({
       actorDocuments: listActorItems(this.actor),
@@ -3204,7 +3203,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       this.#statusNote = "Wayfinder marked drafted language choices for review after the projected build changed.";
     }
     this.#statusNote = (await this.#synchronizeTitanMaulerLine()) ?? this.#statusNote;
-    await this.#synchronizeNativeClassGrantAuthority(plan.steps);
+    if (this.#requireDraft().acquisition) {
+      const current =
+        trainingChanged || languageChanged || spellAttestationsChanged ? (await this.#editingRevision()).plan : plan;
+      await this.#synchronizeNativeClassGrantAuthority(current.steps);
+    }
   }
 
   #abilityLabel(attribute: AbilityKey): string {
@@ -3240,7 +3243,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         scrollById: this.#scrollById,
       },
       {
-        buildPlan: () => this.#buildPlan(inspectActor(this.actor), draft),
+        buildPlan: async () => (await this.#editingRevision(inspectActor(this.actor), draft)).plan,
         resetAncestryBoostDraft: () => this.#resetAncestryBoostDraft(),
         resetBackgroundBoostDraft: () => this.#resetBackgroundBoostDraft(),
         resetClassBoostDraft: () => this.#resetClassBoostDraft(),
@@ -3394,13 +3397,14 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     draft = this.#requireDraft(),
     steps?: PendingStep[],
     skillRanks?: Record<string, number>,
-    skillProgression?: SkillProgression
+    skillProgression?: SkillProgression,
+    recentlyInvalidatedStepIds: ReadonlySet<string> = this.#recentlyInvalidatedStepIds
   ): Promise<WayfinderStepEvaluation> {
     const buildState = effectiveBuildState ?? (await getEffectiveBuildState(this.actor, draft));
     const evaluation = await evaluateWayfinderStep(
       step,
       draft,
-      this.#recentlyInvalidatedStepIds,
+      recentlyInvalidatedStepIds,
       buildState,
       skillProgression
     );
@@ -3571,6 +3575,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return decision;
     }
     if (decision === "adopt") {
+      this.#invalidatePlanning();
       this.#draft = liveDraft;
       this.#draftWriteGuard.acceptCurrent(liveDraft);
       this.#draftPersistence.reset(liveDraft);
@@ -3635,13 +3640,17 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     }
   }
 
+  #invalidatePlanning(): void {
+    actorRenderFoundationCache.invalidate(this.actor);
+    this.#cachedRenderPlan = null;
+  }
+
   #adoptPersistedDraft(liveDraft: DraftState | null, currentLevel: number): void {
     this.#draftControls.retire(this.element);
     this.#draft = liveDraft ?? createEmptyDraft(currentLevel);
     this.#draftWriteGuard.acceptCurrent(liveDraft);
     this.#draftPersistence.reset(this.#draft);
-    actorRenderFoundationCache.invalidate(this.actor);
-    this.#cachedRenderPlan = null;
+    this.#invalidatePlanning();
     this.#activeStepId = null;
     this.#searchByStepId.clear();
     this.#pickerFiltersByStepId.clear();
@@ -3996,6 +4005,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         return false;
       }
       if (persistedApplyCandidate) {
+        this.#invalidatePlanning();
         const currentSnapshot = inspectActor(this.actor);
         const currentState = normalizeState(this.actor.getFlag(MODULE_ID, "state"));
         const confirmedAfterBoundary =
@@ -4140,6 +4150,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
 
     this.#draftPersistence.completeTerminalOperation();
     this.#semanticCommands.completeTerminalOperation();
+    this.#invalidatePlanning();
     this.#draft = result.nextDraft;
     this.#recentlyInvalidatedStepIds.clear();
     ui.notifications.info(game.i18n.localize("wayfinder-pf2e.Notifications.Applied"));
@@ -4262,6 +4273,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if (!importedDraft) {
       throw new Error("Wayfinder did not persist the imported character history.");
     }
+    this.#invalidatePlanning();
     this.#draft = importedDraft;
     this.#draftPersistence.reset(importedDraft);
     const mappedCount = history.entries.filter((entry) => entry.status === "mapped").length;
@@ -4301,6 +4313,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       return;
     }
 
+    this.#invalidatePlanning();
     this.#draft = result.nextDraft;
     this.#draftPersistence.reset(result.nextDraft);
     this.#searchByStepId.clear();

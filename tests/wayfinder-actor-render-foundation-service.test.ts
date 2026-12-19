@@ -18,6 +18,23 @@ import { compileSkillProgression } from "../src/wayfinder/domain/skill-progressi
 import { acquisitionFixture } from "./fixtures/acquisition-fixture";
 
 describe("editing plan revisions", () => {
+  it("shares skills and option context within a step but discards them on a new revision", async () => {
+    const { input, resolve } = editingFixture();
+    const { plan, projection } = await resolve();
+    const [first, again, next] = await Promise.all([
+      projection.optionContext(plan.steps[0]!),
+      projection.optionContext(plan.steps[0]!),
+      projection.optionContext(plan.steps[1]!),
+    ]);
+    expect(again).toBe(first);
+    expect(next).not.toBe(first);
+    expect(await projection.skillProgression()).toBe(await projection.skillProgression());
+    input.draft.targetLevel = 5;
+    const changed = await resolve();
+    expect(await changed.projection.optionContext(changed.plan.steps[0]!)).not.toBe(first);
+    expect(await changed.projection.skillProgression()).not.toBe(await projection.skillProgression());
+  });
+
   it("shares a plan across navigation, dependent checks and rendering until an edit changes the inputs", async () => {
     const { input, build, resolve } = editingFixture();
     const initial = await resolve();
@@ -44,6 +61,7 @@ describe("editing plan revisions", () => {
 
     const assemble = vi.fn(async () => ({
       plan: after.plan,
+      projection: after.projection,
       effectiveBuildState: await getEffectiveBuildState({ items: [] }, after.draft),
       skillProgression: compileSkillProgression({
         draft: after.draft,

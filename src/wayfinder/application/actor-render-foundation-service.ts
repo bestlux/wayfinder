@@ -5,11 +5,18 @@ import type { ActorSnapshot, DraftState, ProgressionPlan } from "../../types.js"
 import type { SkillProgression } from "../domain/skill-progression.js";
 import type { WayfinderStepEvaluation } from "../domain/step-evaluation.js";
 import { importedHistorySuppressesEquipment } from "../plan-service.js";
+import {
+  type CharacterProjection,
+  createCharacterProjection,
+  createEditingProjection,
+  type EditingProjection,
+} from "./character-projection.js";
 import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
 
 export const ACTOR_RENDER_FOUNDATION_SCHEMA = "wayfinder-actor-render-foundation-v1";
 
 export interface ActorRenderFoundation {
+  readonly projection: EditingProjection;
   readonly plan: ProgressionPlan;
   readonly effectiveBuildState: EffectiveBuildState;
   readonly skillProgression: SkillProgression;
@@ -80,6 +87,7 @@ interface ActorEditingPlan {
 }
 
 interface ActorPlanRevision extends ActorEditingPlan {
+  readonly projection: EditingProjection;
   readonly draft: DraftState;
   readonly recentlyInvalidatedStepIds: ReadonlySet<string>;
   resolveFoundation(build: () => Promise<ActorRenderFoundation>): Promise<ActorRenderFoundation>;
@@ -90,15 +98,17 @@ export const actorRenderFoundationCache = new ActorRenderFoundationCache<ActorPl
 /** Commands need the plan before they need pane readiness. Share both only within the same projection. */
 export function resolveActorPlanRevision(
   input: ActorRenderFoundationKeyInput,
-  build: (draft: DraftState) => Promise<ActorEditingPlan>
+  build: (draft: DraftState, projection: CharacterProjection) => Promise<ActorEditingPlan>
 ): Promise<ActorPlanRevision> {
   const start = async (): Promise<ActorPlanRevision> => {
     const draft = cloneData(input.draft);
     const recentlyInvalidatedStepIds = new Set(input.recentlyInvalidatedStepIds);
-    const editing = await build(draft);
+    const documents = createCharacterProjection(input.actor, draft);
+    const editing = await build(draft, documents);
     let foundation: Promise<ActorRenderFoundation> | undefined;
     return {
       ...editing,
+      projection: createEditingProjection(input.actor, draft, editing.plan.steps, input.snapshot.skillRanks, documents),
       draft,
       recentlyInvalidatedStepIds,
       resolveFoundation(assemble) {

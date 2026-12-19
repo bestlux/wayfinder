@@ -1,6 +1,7 @@
 import { MODULE_ID } from "../../constants.js";
 import { cloneData } from "../../shared/cloning.js";
 import { importedHistorySuppressesEquipment } from "../plan-service.js";
+import { createCharacterProjection, createEditingProjection, } from "./character-projection.js";
 import { hasApplyRecoveryState } from "./draft-lifecycle-service.js";
 export const ACTOR_RENDER_FOUNDATION_SCHEMA = "wayfinder-actor-render-foundation-v1";
 export class ActorRenderFoundationCache {
@@ -41,10 +42,12 @@ export function resolveActorPlanRevision(input, build) {
     const start = async () => {
         const draft = cloneData(input.draft);
         const recentlyInvalidatedStepIds = new Set(input.recentlyInvalidatedStepIds);
-        const editing = await build(draft);
+        const documents = createCharacterProjection(input.actor, draft);
+        const editing = await build(draft, documents);
         let foundation;
         return {
             ...editing,
+            projection: createEditingProjection(input.actor, draft, editing.plan.steps, input.snapshot.skillRanks, documents),
             draft,
             recentlyInvalidatedStepIds,
             resolveFoundation(assemble) {

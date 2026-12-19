@@ -76,6 +76,11 @@ import {
 } from "./application/apply-candidate-service.js";
 import { buildSelectionPane } from "./application/build-selection-pane-service.js";
 import { buildSkillPane, compileSkillPaneProgression } from "./application/build-skill-pane-service.js";
+import {
+  type CharacterProjection,
+  createCharacterProjection,
+  type EditingProjection,
+} from "./application/character-projection.js";
 import { prepareCurrentClassGrantPlan } from "./application/class-grant-projection-service.js";
 import { synchronizeDependentSkillTrainingChoices } from "./application/dependent-skill-training-synchronization-service.js";
 import {
@@ -741,17 +746,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     const resolveFoundation = async (): Promise<ActorRenderFoundation> => {
       const revision = await this.#editingRevision(snapshot, draft);
       return revision.resolveFoundation(async () => {
-        const { plan, draft, recentlyInvalidatedStepIds } = revision;
-        const effectiveBuildState = await getEffectiveBuildState(this.actor, draft);
-        const skillProgression = await compileSkillPaneProgression(draft, {
-          actorDocuments: listActorItems(this.actor),
-          baseSkillRanks: snapshot.skillRanks,
-          steps: plan.steps,
-          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
-          resolveSelectionDocument: fetchSelectionDocument,
-          localize: (value) => game.i18n.localize(value),
-          mode: hasApplyRecoveryState(draft) ? "recovery" : "editing",
-        });
+        const { plan, draft, recentlyInvalidatedStepIds, projection } = revision;
+        const [effectiveBuildState, skillProgression] = await Promise.all([
+          projection.effectiveBuildState(),
+          projection.skillProgression(),
+        ]);
         const nonEquipmentEvaluations = new Map(
           await Promise.all(
             plan.steps.flatMap((step) =>
@@ -765,13 +764,14 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                       plan.steps,
                       snapshot.skillRanks,
                       skillProgression,
-                      recentlyInvalidatedStepIds
+                      recentlyInvalidatedStepIds,
+                      projection
                     ).then((evaluation) => [step.id, evaluation] as const),
                   ]
             )
           )
         );
-        return { plan, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
+        return { plan, projection, effectiveBuildState, skillProgression, nonEquipmentEvaluations };
       });
     };
     let foundation = await resolveFoundation();
@@ -848,6 +848,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             effectiveBuildState,
             plan.steps,
             foundation.skillProgression,
+            foundation.projection,
             (session) => {
               pickerRenderSession = session;
             }
@@ -2076,8 +2077,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     return this.#draft;
   }
 
-  protected _buildRenderPlan(snapshot: ReturnType<typeof inspectActor>, draft: DraftState) {
-    return this.#buildPlan(snapshot, draft);
+  protected _buildRenderPlan(
+    snapshot: ReturnType<typeof inspectActor>,
+    draft: DraftState,
+    projection: CharacterProjection
+  ) {
+    return this.#buildPlan(snapshot, draft, projection);
   }
 
   protected _buildRenderPreview(...args: Parameters<typeof buildPreview>): ReturnType<typeof buildPreview> {
@@ -2102,18 +2107,22 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         },
         sourceGeneration: getPackSourceGeneration(),
       },
-      async (snapshotDraft) => ({ plan: await this._buildRenderPlan(snapshot, snapshotDraft) })
+      async (snapshotDraft, projection) => ({ plan: await this._buildRenderPlan(snapshot, snapshotDraft, projection) })
     );
   }
 
   // Target-level proposals and Apply (including recovery) must always build from the supplied candidate.
-  async #buildPlan(snapshot = inspectActor(this.actor), draft = this.#requireDraft()) {
+  async #buildPlan(
+    snapshot = inspectActor(this.actor),
+    draft = this.#requireDraft(),
+    projection = createCharacterProjection(this.actor, draft)
+  ) {
     return buildWayfinderAppPlan({
       actor: this.actor,
       snapshot,
       draft,
-      resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
-      resolveArcaneSchoolDocument: () => this.#resolveDraftOrActorArcaneSchoolDocument(draft),
+      projection,
+      resolveArcaneSchoolDocument: () => this.#resolveDraftOrActorArcaneSchoolDocument(draft, projection),
       localize: (value) => game.i18n.localize(value),
     });
   }
@@ -2142,6 +2151,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     effectiveBuildState: EffectiveBuildState,
     planSteps: PendingStep[],
     skillProgression: SkillProgression,
+    projection: EditingProjection,
     onPickerRenderSession?: (session: PickerRenderSession) => void
   ): Promise<ActivePane> {
     if (step.kind === "manual") {
@@ -2201,8 +2211,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       baseSkillRanks: inspectActor(this.actor).skillRanks,
       steps: planSteps,
       skillProgression,
-      resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
-      resolveSelectionDocument: fetchSelectionDocument,
+      resolveDocument: projection.resolveDocument,
+      resolveSelectionDocument: projection.fetchSelectionDocument,
       configSkills: getPf2eConfig()?.skills ?? null,
       localize: (value) => game.i18n.localize(value),
       isTrainingStepComplete: (trainingStep) => this.#isTrainingStepComplete(trainingStep),
@@ -2219,23 +2229,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       openPickerFilterMenu: this.#openPickerFilterMenu,
       previewValueByStepId: this.#previewValueByStepId,
       spellRarityCeiling: getSpellRarityCeilingSetting(),
-      resolveOptionContext: (paneStep) =>
-        buildOptionContext({
-          draft: this.#requireDraft(),
-          steps: planSteps,
-          excludedFeatSlotId: paneStep.slotId,
-          maximumFeatLevel: paneStep.level,
-          skillRanks: inspectActor(this.actor).skillRanks,
-          skillProgression,
-          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
-          listActorItems: () => listActorItems(this.actor),
-          fetchSelectionDocument,
-          extractDocumentSlug,
-        }),
-      resolveDeityDocument: () => this.#resolveDraftOrActorDocument("deity"),
+      resolveOptionContext: projection.optionContext,
+      resolveDeityDocument: () => projection.resolveDocument("deity"),
       buildContextNote: (paneStep, context) =>
         buildContextNote(paneStep, context, {
-          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
+          resolveDocument: projection.resolveDocument,
         }),
       resolveStepStatus: async () => stepEvaluation.status,
       stepEvaluation,
@@ -2806,7 +2804,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = null;
     const snapshot = inspectActor(this.actor);
     const draft = this.#requireDraft();
-    const { plan } = await this.#editingRevision(snapshot, draft);
+    const { plan, projection } = await this.#editingRevision(snapshot, draft);
     const invalidation = this.#selectionInvalidationService(draft);
     const step = plan.steps.find((entry) => entry.id === stepId);
     if (!step) {
@@ -2815,17 +2813,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
 
     return chooseSelectionOption(this.#selectionCommandState(draft), step, rawValue, {
       resolveSelection: async (value, selectionStep) => {
-        const optionContext = await buildOptionContext({
-          draft,
-          steps: plan.steps,
-          excludedFeatSlotId: selectionStep.slotId,
-          maximumFeatLevel: selectionStep.level,
-          skillRanks: snapshot.skillRanks,
-          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
-          listActorItems: () => listActorItems(this.actor),
-          fetchSelectionDocument,
-          extractDocumentSlug,
-        });
+        const optionContext = await projection.optionContext(selectionStep);
         return resolveSelection(
           value,
           withRestrictedSpellRarityAccess(
@@ -2839,17 +2827,17 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       hasDuplicateDraftSelection: (selection) => hasDuplicateDraftSelection(draft, selection),
       resolveSelectionTraits: (selection) =>
         resolveSelectionTraits(selection, {
-          fetchSelectionDocument,
+          fetchSelectionDocument: projection.fetchSelectionDocument,
           extractDocumentSlug,
         }),
       resolveSelectionSlug: (selection) =>
         resolveSelectionSlug(selection, {
-          fetchSelectionDocument,
+          fetchSelectionDocument: projection.fetchSelectionDocument,
           extractDocumentSlug,
         }),
       resolveSelectionClassHasSpellcasting: (selection) =>
         resolveSelectionClassHasSpellcasting(selection, {
-          fetchSelectionDocument,
+          fetchSelectionDocument: projection.fetchSelectionDocument,
           extractDocumentSlug,
         }),
       invalidateSelection: invalidation.invalidateSelection,
@@ -2983,21 +2971,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     this.#statusNote = null;
     const draft = this.#requireDraft();
     const snapshot = inspectActor(this.actor);
-    const { plan } = await this.#editingRevision(snapshot, draft);
+    const { plan, projection } = await this.#editingRevision(snapshot, draft);
     const step = plan.steps.find((entry) => entry.id === stepId) ?? null;
     return setSpellChoiceSelection(this.#selectionCommandState(draft), step ?? null, rawValue, intent, {
       resolveSelection: async (value, selectionStep) => {
-        const optionContext = await buildOptionContext({
-          draft,
-          steps: plan.steps,
-          excludedFeatSlotId: selectionStep.slotId,
-          maximumFeatLevel: selectionStep.level,
-          skillRanks: snapshot.skillRanks,
-          resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
-          listActorItems: () => listActorItems(this.actor),
-          fetchSelectionDocument,
-          extractDocumentSlug,
-        });
+        const optionContext = await projection.optionContext(selectionStep);
         return resolveSelection(
           value,
           withRestrictedSpellRarityAccess(
@@ -3121,7 +3099,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   }
 
   async #toggleAncestryMode(): Promise<void> {
-    const effectiveBuildState = await getEffectiveBuildState(this.actor, this.#requireDraft());
+    const { projection } = await this.#editingRevision();
+    const effectiveBuildState = await projection.effectiveBuildState();
     this.#statusNote = null;
     if (toggleAncestryMode(this.#draftAdjustmentState(), effectiveBuildState.ancestry?.mode ?? null)) {
       await this.#syncDependentChoicesAfterBuildChange();
@@ -3151,7 +3130,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if (!step) {
       return;
     }
-    const effectiveBuildState = await getEffectiveBuildState(this.actor, this.#requireDraft());
+    const { projection } = await this.#editingRevision();
+    const effectiveBuildState = await projection.effectiveBuildState();
     if (toggleBoostChoice(this.#draftAdjustmentState(), effectiveBuildState, step, section, attribute)) {
       await this.#syncDependentChoicesAfterBuildChange();
       this.render(false);
@@ -3164,7 +3144,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     choiceKind: "flaw" | "second-flaw" | "boost"
   ): Promise<void> {
     this.#statusNote = null;
-    const effectiveBuildState = await getEffectiveBuildState(this.actor, this.#requireDraft());
+    const { projection } = await this.#editingRevision();
+    const effectiveBuildState = await projection.effectiveBuildState();
     if (
       toggleVoluntaryChoice(this.#draftAdjustmentState(), effectiveBuildState.ancestry, stepId, attribute, choiceKind)
     ) {
@@ -3174,16 +3155,16 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
   }
 
   async #syncDependentChoicesAfterBuildChange(): Promise<void> {
-    const effectiveBuildState = await getEffectiveBuildState(this.actor, this.#requireDraft());
-    const { plan } = await this.#editingRevision();
+    const { plan, projection } = await this.#editingRevision();
+    const effectiveBuildState = await projection.effectiveBuildState();
     const baseSkillRanks = inspectActor(this.actor).skillRanks;
     const trainingChanged = await synchronizeDependentSkillTrainingChoices({
       actorDocuments: listActorItems(this.actor),
       state: this.#draftAdjustmentState(),
       steps: plan.steps,
       baseSkillRanks,
-      resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType),
-      resolveSelectionDocument: fetchSelectionDocument,
+      resolveDocument: projection.resolveDocument,
+      resolveSelectionDocument: projection.fetchSelectionDocument,
       localize: (value) => game.i18n.localize(value),
     });
     const languageChanged = syncLanguageChoiceSelections(this.#draftAdjustmentState(), effectiveBuildState, plan.steps);
@@ -3222,12 +3203,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     return getEffectiveSingletonDocument(this.actor, draft, itemType);
   }
 
-  async #resolveDraftOrActorArcaneSchoolDocument(draft = this.#requireDraft()): Promise<ArcaneSchoolSourceLike | null> {
+  async #resolveDraftOrActorArcaneSchoolDocument(
+    draft: DraftState,
+    projection: CharacterProjection
+  ): Promise<ArcaneSchoolSourceLike | null> {
     const draftSelection = Object.values(draft.branchSelections).find((selection) =>
       isWizardArcaneSchoolSlotId(selection.slotId)
     );
     if (draftSelection) {
-      return fetchSelectionDocument(draftSelection);
+      return projection.fetchSelectionDocument(draftSelection);
     }
 
     return listActorItems(this.actor).find(isWizardArcaneSchoolItem) ?? null;
@@ -3398,7 +3382,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     steps?: PendingStep[],
     skillRanks?: Record<string, number>,
     skillProgression?: SkillProgression,
-    recentlyInvalidatedStepIds: ReadonlySet<string> = this.#recentlyInvalidatedStepIds
+    recentlyInvalidatedStepIds: ReadonlySet<string> = this.#recentlyInvalidatedStepIds,
+    projection?: EditingProjection
   ): Promise<WayfinderStepEvaluation> {
     const buildState = effectiveBuildState ?? (await getEffectiveBuildState(this.actor, draft));
     const evaluation = await evaluateWayfinderStep(
@@ -3442,7 +3427,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             steps,
             skillRanks,
             undefined,
-            skillProgression
+            skillProgression,
+            projection
           ))
         ) {
           return {
@@ -4195,7 +4181,8 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     steps: PendingStep[],
     skillRanks: Record<string, number>,
     spellRarityCeiling: SpellRarityCeiling | null = getSpellRarityCeilingSetting(),
-    skillProgression?: SkillProgression
+    skillProgression?: SkillProgression,
+    projection?: EditingProjection
   ): Promise<boolean> {
     if (spellRarityCeiling === null) return false;
     const normalizedUuid = selection.uuid.trim().toLowerCase();
@@ -4227,18 +4214,19 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if ((step.kind !== "pick-item" && step.kind !== "class-branch" && step.kind !== "spell-choice") || !step.filters) {
       return true;
     }
-    const optionContext = await buildOptionContext({
-      draft,
-      steps,
-      excludedFeatSlotId: step.slotId,
-      maximumFeatLevel: step.level,
-      skillRanks,
-      skillProgression,
-      resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
-      listActorItems: () => listActorItems(this.actor),
-      fetchSelectionDocument,
-      extractDocumentSlug,
-    });
+    const optionContext = await (projection?.optionContext(step) ??
+      buildOptionContext({
+        draft,
+        steps,
+        excludedFeatSlotId: step.slotId,
+        maximumFeatLevel: step.level,
+        skillRanks,
+        skillProgression,
+        resolveDocument: (itemType) => this.#resolveDraftOrActorDocument(itemType, draft),
+        listActorItems: () => listActorItems(this.actor),
+        fetchSelectionDocument,
+        extractDocumentSlug,
+      }));
     const optionStep =
       step.kind === "spell-choice"
         ? withRestrictedSpellRarityAccess(

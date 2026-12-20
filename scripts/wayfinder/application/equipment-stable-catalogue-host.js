@@ -39,10 +39,7 @@ export class EquipmentStableCatalogueHost {
             });
             this.#mounted = { host, viewport, canvas, controller };
         }
-        this.#mounted.controller.setProjection(update.projection);
-        if (update.restoreScrollTop !== undefined) {
-            this.#mounted.controller.restoreScrollTop(update.restoreScrollTop);
-        }
+        this.#mounted.controller.setProjection(update.projection, update.restoreScrollTop);
         return true;
     }
     dispose() {

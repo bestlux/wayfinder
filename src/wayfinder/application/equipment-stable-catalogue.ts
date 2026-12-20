@@ -73,8 +73,9 @@ interface MountedEquipmentRow {
 }
 
 const DEFAULT_ROW_HEIGHT_PX = 72;
-const DEFAULT_ROWS_BEHIND = 12;
-const DEFAULT_ROWS_AHEAD = 24;
+// Large jumps already mount their destination synchronously. Keep a short buffer for ordinary scrolling.
+const DEFAULT_ROWS_BEHIND = 3;
+const DEFAULT_ROWS_AHEAD = 6;
 const ROW_HEIGHT_CUSTOM_PROPERTY = "--wayfinder-equipment-result-row-height";
 
 /**
@@ -89,7 +90,7 @@ export class EquipmentStableCatalogue {
   readonly #viewport: HTMLElement;
   readonly #canvas: HTMLElement;
   #rowHeightPx: number;
-  readonly #rowHeightFromCss: boolean;
+  readonly #heightProbe: HTMLElement | null;
   readonly #rowsBehind: number;
   readonly #rowsAhead: number;
   readonly #resizeObserver: ResizeObserver | null;
@@ -111,10 +112,8 @@ export class EquipmentStableCatalogue {
     this.#host = options.host;
     this.#viewport = options.viewport;
     this.#canvas = options.canvas;
-    this.#rowHeightFromCss = options.rowHeightPx === undefined;
-    this.#rowHeightPx = this.#rowHeightFromCss
-      ? measuredCssRowHeight(this.#canvas, DEFAULT_ROW_HEIGHT_PX)
-      : positiveInteger(options.rowHeightPx, DEFAULT_ROW_HEIGHT_PX);
+    this.#heightProbe = options.rowHeightPx === undefined ? createHeightProbe(this.#viewport) : null;
+    this.#rowHeightPx = positiveInteger(options.rowHeightPx, DEFAULT_ROW_HEIGHT_PX);
     this.#rowsBehind = nonNegativeInteger(options.rowsBehind, DEFAULT_ROWS_BEHIND);
     this.#rowsAhead = nonNegativeInteger(options.rowsAhead, DEFAULT_ROWS_AHEAD);
     this.#previousPageButton = options.previousPageButton ?? null;
@@ -131,67 +130,51 @@ export class EquipmentStableCatalogue {
     const ResizeObserverConstructor = this.#viewport.ownerDocument.defaultView?.ResizeObserver;
     this.#resizeObserver = ResizeObserverConstructor ? new ResizeObserverConstructor(this.#onResize) : null;
     this.#resizeObserver?.observe(this.#viewport);
+    if (this.#heightProbe) this.#resizeObserver?.observe(this.#heightProbe);
   }
 
-  setProjection(projection: EquipmentStableCatalogueProjection): void {
+  setProjection(projection: EquipmentStableCatalogueProjection, restoreScrollTop?: number): void {
     this.#assertActive();
-    this.#refreshRowHeight();
-    this.#patchProjectionDatasets(projection);
     const preservesOrder =
       this.#projection !== null &&
       this.#projection.orderKey === projection.orderKey &&
       this.#projection.sourceUuids.length === projection.sourceUuids.length;
-    if (preservesOrder) {
-      this.#projection = projection;
-      const range =
-        this.#mountedRange.end > this.#mountedRange.start
-          ? this.#mountedRange
-          : this.#emergencyRange(this.#visibleRange());
-      this.#bindRange(range);
-      this.#scheduleFrame();
-      return;
+    if (!preservesOrder) {
+      const indices = new Map<string, number>();
+      projection.sourceUuids.forEach((sourceUuid, index) => {
+        if (!sourceUuid || indices.has(sourceUuid)) {
+          throw new TypeError("Stable equipment catalogue rows require unique source UUIDs.");
+        }
+        indices.set(sourceUuid, index);
+      });
+      this.#indexBySourceUuid = indices;
     }
-    const indexBySourceUuid = new Map<string, number>();
-    projection.sourceUuids.forEach((sourceUuid, index) => {
-      if (!sourceUuid || indexBySourceUuid.has(sourceUuid)) {
-        throw new TypeError("Stable equipment catalogue rows require unique source UUIDs.");
-      }
-      indexBySourceUuid.set(sourceUuid, index);
-    });
 
-    const focusedSourceUuid = this.#focusedSourceUuid();
+    // Read geometry before changing the canvas. Restore the final window in the same pass.
+    const priorHeight = this.#rowHeightPx;
+    const height = this.#measuredRowHeight();
+    const viewportHeight = this.#viewport.clientHeight;
+    // A filter can reset the window before the browser dispatches a pending scroll event.
+    const scrollTop = this.#viewport.scrollTop;
+    const totalHeight = projection.sourceUuids.length * height;
+    const requested = restoreScrollTop ?? (scrollTop / priorHeight) * height;
+    const target = clamp(Number.isFinite(requested) ? requested : 0, 0, Math.max(0, totalHeight - viewportHeight));
+    const focused = this.#focusedSourceUuid();
     this.#projection = projection;
-    this.#indexBySourceUuid = indexBySourceUuid;
-    this.#orderIndexBuildCount += 1;
-    this.#canvas.style.height = `${projection.sourceUuids.length * this.#rowHeightPx}px`;
-    this.#viewport.dataset.orderIndexBuildCount = String(this.#orderIndexBuildCount);
+    this.#rowHeightPx = height;
+    this.#patchProjectionDatasets(projection);
+    if (!preservesOrder) this.#viewport.dataset.orderIndexBuildCount = String(++this.#orderIndexBuildCount);
+    if (!preservesOrder || priorHeight !== height) this.#canvas.style.height = `${totalHeight}px`;
+    if (target !== scrollTop) this.#viewport.scrollTop = target;
+    this.#lastScrollTop = target;
+    if (focused && !this.#indexBySourceUuid.has(focused)) this.#viewport.focus({ preventScroll: true });
 
-    if (focusedSourceUuid && !indexBySourceUuid.has(focusedSourceUuid)) {
-      this.#viewport.focus({ preventScroll: true });
-    }
-
-    const maximumScrollTop = Math.max(
-      0,
-      projection.sourceUuids.length * this.#rowHeightPx - this.#viewport.clientHeight
-    );
-    if (this.#viewport.scrollTop > maximumScrollTop) this.#viewport.scrollTop = maximumScrollTop;
-    this.#lastScrollTop = this.#viewport.scrollTop;
-    this.#mountedRange = { start: 0, end: 0 };
-    this.#bindRange(this.#emergencyRange(this.#visibleRange()));
-    this.#scheduleFrame();
-  }
-
-  restoreScrollTop(scrollTop: number): void {
-    this.#assertActive();
-    const totalHeight = (this.#projection?.sourceUuids.length ?? 0) * this.#rowHeightPx;
-    const maximumScrollTop = Math.max(0, totalHeight - this.#viewport.clientHeight);
-    const target = clamp(Number.isFinite(scrollTop) ? scrollTop : 0, 0, maximumScrollTop);
-    if (target === this.#viewport.scrollTop && containsRange(this.#mountedRange, this.#visibleRange())) return;
-    this.#viewport.scrollTop = target;
-    this.#lastScrollTop = this.#viewport.scrollTop;
-    this.#mountedRange = { start: 0, end: 0 };
-    this.#bindRange(this.#emergencyRange(this.#visibleRange()));
-    this.#scheduleFrame();
+    const visible = this.#visibleRange(target, viewportHeight);
+    // Keep already mounted neighbours when the filter changes. Dropping the overscan
+    // would destroy and recreate the very same controls on the next frame.
+    const reuse = containsRange(this.#mountedRange, visible) && this.#mountedRange.end > 0;
+    this.#bindRange(reuse ? this.#overscanRange(visible) : this.#emergencyRange(visible), visible);
+    if (!reuse) this.#scheduleFrame();
   }
 
   dispose(): void {
@@ -203,6 +186,7 @@ export class EquipmentStableCatalogue {
     this.#previousPageButton?.removeEventListener("click", this.#onPreviousPage);
     this.#nextPageButton?.removeEventListener("click", this.#onNextPage);
     this.#resizeObserver?.disconnect();
+    this.#heightProbe?.remove();
     if (this.#frame !== null) cancelAnimationFrame(this.#frame);
     this.#frame = null;
     this.#mountedBySourceUuid.clear();
@@ -271,11 +255,14 @@ export class EquipmentStableCatalogue {
     });
   }
 
-  #visibleRange(): EquipmentStableCatalogueRange {
+  #visibleRange(
+    scrollTop = this.#viewport.scrollTop,
+    viewportHeight = this.#viewport.clientHeight
+  ): EquipmentStableCatalogueRange {
     const total = this.#projection?.sourceUuids.length ?? 0;
     if (total === 0) return { start: 0, end: 0 };
-    const start = clamp(Math.floor(this.#viewport.scrollTop / this.#rowHeightPx), 0, total - 1);
-    const visibleCount = Math.max(1, Math.ceil(this.#viewport.clientHeight / this.#rowHeightPx) + 1);
+    const start = clamp(Math.floor(scrollTop / this.#rowHeightPx), 0, total - 1);
+    const visibleCount = Math.max(1, Math.ceil(viewportHeight / this.#rowHeightPx) + 1);
     return { start, end: Math.min(total, start + visibleCount) };
   }
 
@@ -297,7 +284,7 @@ export class EquipmentStableCatalogue {
     };
   }
 
-  #bindRange(range: EquipmentStableCatalogueRange): void {
+  #bindRange(range: EquipmentStableCatalogueRange, visible = this.#visibleRange()): void {
     const projection = this.#projection;
     if (!projection) return;
     const focusedSourceUuid = this.#focusedSourceUuid();
@@ -335,7 +322,7 @@ export class EquipmentStableCatalogue {
       this.#canvas.insertBefore(row.root, cursor);
     }
     this.#mountedRange = range;
-    this.#updatePagingFallback();
+    this.#updatePagingFallback(visible);
   }
 
   #scrollPage(direction: -1 | 1): void {
@@ -351,8 +338,7 @@ export class EquipmentStableCatalogue {
     });
   }
 
-  #updatePagingFallback(): void {
-    const visible = this.#visibleRange();
+  #updatePagingFallback(visible: EquipmentStableCatalogueRange): void {
     const total = this.#projection?.sourceUuids.length ?? 0;
     if (this.#previousPageButton) this.#previousPageButton.disabled = visible.start === 0;
     if (this.#nextPageButton) this.#nextPageButton.disabled = visible.end >= total;
@@ -404,9 +390,13 @@ export class EquipmentStableCatalogue {
     this.#viewport.setAttribute("aria-busy", "false");
   }
 
+  #measuredRowHeight(): number {
+    const measured = this.#heightProbe?.getBoundingClientRect().height;
+    return measured && Number.isFinite(measured) && measured > 0 ? measured : this.#rowHeightPx;
+  }
+
   #refreshRowHeight(): void {
-    if (!this.#rowHeightFromCss) return;
-    const next = measuredCssRowHeight(this.#canvas, DEFAULT_ROW_HEIGHT_PX);
+    const next = this.#measuredRowHeight();
     if (Math.abs(next - this.#rowHeightPx) < 0.5) return;
     const prior = this.#rowHeightPx;
     const anchor = prior > 0 ? this.#viewport.scrollTop / prior : 0;
@@ -545,11 +535,9 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
-function measuredCssRowHeight(canvas: HTMLElement, fallback: number): number {
-  const probe = canvas.ownerDocument.createElement("div");
-  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;height:var(${ROW_HEIGHT_CUSTOM_PROPERTY}, ${fallback}px)`;
-  canvas.append(probe);
-  const measured = probe.getBoundingClientRect().height;
-  probe.remove();
-  return Number.isFinite(measured) && measured > 0 ? measured : fallback;
+function createHeightProbe(viewport: HTMLElement): HTMLElement {
+  const probe = viewport.ownerDocument.createElement("div");
+  probe.style.cssText = `position:absolute;bottom:100%;visibility:hidden;pointer-events:none;height:var(${ROW_HEIGHT_CUSTOM_PROPERTY}, ${DEFAULT_ROW_HEIGHT_PX}px)`;
+  viewport.append(probe);
+  return probe;
 }

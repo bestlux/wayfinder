@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { expect, it, vi } from "vitest";
+import type { updateEquipmentFilterBar } from "../src/wayfinder/application/equipment-filter-bar";
 import type { EquipmentStableCatalogue as StableCatalogue } from "../src/wayfinder/application/equipment-stable-catalogue";
 import type { EquipmentStableCatalogueHost as StableCatalogueHost } from "../src/wayfinder/application/equipment-stable-catalogue-host";
 
@@ -32,6 +33,105 @@ const stableCatalogueHostScript = readFileSync(
   .replace(/^import[^\n]+\n/u, "")
   .replaceAll("export ", "")
   .concat("\nwindow.EquipmentStableCatalogueHost = EquipmentStableCatalogueHost;");
+
+browserIt(
+  "updates matching filter controls in place and leaves other Foundry parts untouched on fallback",
+  async () => {
+    const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    try {
+      const page = await browser.newPage();
+      const scripts = ["foundry-keyboard-focus-service", "starting-equipment-render-session", "equipment-filter-bar"]
+        .map((file) => readFileSync(resolve(`scripts/wayfinder/application/${file}.js`), "utf8"))
+        .join("\n")
+        .replace(/^import[^\n]+\n/gmu, "")
+        .replaceAll("export ", "");
+      await page.addScriptTag({ content: scripts });
+      await page.setContent(`<section data-application-part="equipment-catalogue" data-step-id="gear" data-wayfinder-view-revision="1">
+      <div class="equipment-filter-row">
+        <button data-wayfinder-focus-id="policy" data-filter-key="availability" data-value="available" aria-pressed="false" data-keyboard-focus="true">Policy</button>
+        <button data-wayfinder-focus-id="weapon" data-filter-key="type" data-value="weapon">Weapon <span>12</span></button>
+      </div>
+      <p class="equipment-result-count" aria-live="off">20</p>
+    </section><aside data-application-part="equipment-detail"><button data-keyboard-focus="true">Buy 1 gp</button></aside>`);
+      const result = await page.evaluate(() => {
+        const bar = document.querySelector("section")!;
+        const detail = document.querySelector("aside")!;
+        const button = bar.querySelector("button")!;
+        button.focus();
+        let clicks = 0;
+        button.addEventListener("click", () => clicks++);
+        const apply = (change?: (next: HTMLElement, preview: HTMLElement) => void) => {
+          const next = bar.cloneNode(true) as HTMLElement;
+          const preview = detail.cloneNode(true) as HTMLElement;
+          for (const part of [preview, next]) part.querySelector("button")!.removeAttribute("data-keyboard-focus");
+          next.dataset.wayfinderViewRevision = "2";
+          const policy = next.querySelector("button")!;
+          policy.classList.add("is-selected");
+          policy.setAttribute("aria-pressed", "true");
+          next.querySelector("span")!.textContent = "5";
+          next.querySelector("p")!.setAttribute("aria-live", "polite");
+          next.querySelector("p")!.textContent = "8";
+          change?.(next, preview);
+          return window.updateEquipmentFilterBar(document.body, {
+            "equipment-catalogue": next,
+            "equipment-detail": preview,
+          });
+        };
+        const prior = bar.outerHTML;
+        const fallbacks = [
+          apply((_, preview) => {
+            preview.querySelector("button")!.textContent = "Buy 2 gp";
+          }),
+          apply((next) => {
+            next.querySelectorAll("button")[1]!.dataset.value = "armor";
+          }),
+          apply((next) => {
+            next.append(document.createElement("div"));
+          }),
+          apply((next) => {
+            next.dataset.stepId = "other";
+          }),
+          apply((next) => {
+            next.querySelector("button")!.disabled = true;
+          }),
+        ];
+        const untouched = bar.outerHTML === prior;
+        const updated = apply();
+        button.click();
+        return {
+          fallbacks,
+          untouched,
+          updated,
+          clicks,
+          focused: document.activeElement === button,
+          marked: button.dataset.keyboardFocus,
+          pressed: button.ariaPressed,
+          selected: button.classList.contains("is-selected"),
+          weaponCount: bar.querySelector("span")!.textContent,
+          total: bar.querySelector("p")!.textContent,
+          live: bar.querySelector("p")!.getAttribute("aria-live"),
+          revision: bar.dataset.wayfinderViewRevision,
+        };
+      });
+      expect(result).toEqual({
+        fallbacks: [false, false, false, false, false],
+        untouched: true,
+        updated: true,
+        clicks: 1,
+        focused: true,
+        marked: "true",
+        pressed: "true",
+        selected: true,
+        weaponCount: "5",
+        total: "8",
+        live: "polite",
+        revision: "2",
+      });
+    } finally {
+      await browser.close();
+    }
+  }
+);
 
 browserIt("mounts real rows synchronously across jumps and pins the focused row", async () => {
   const browser = await chromium.launch({ executablePath: chromePath, headless: true });
@@ -403,12 +503,33 @@ browserIt("keeps comparison facts visible across widths, locales, and text zoom"
       }
       const at200Percent = geometry();
       const restoredTarget = 80 * at200Percent.rowHeight;
-      controller.restoreScrollTop(restoredTarget);
+      controller.setProjection(projection, restoredTarget);
       const restoredIndex = Math.floor(viewport.scrollTop / at200Percent.rowHeight);
       const restoredHasDestination = Boolean(viewport.querySelector(`[data-result-index='${restoredIndex}']`));
       const restoredScrollTop = viewport.scrollTop;
+      controller.setProjection(projection, 0);
+      await nextFrame();
+      const neighbours = [...canvas.querySelectorAll("[role=listitem]")];
+      // Commit a filter before the pending scroll event reaches the catalogue.
+      viewport.scrollTop = restoredTarget;
+      controller.setProjection(
+        {
+          ...projection,
+          orderKey: "filtered",
+          sourceUuids: projection.sourceUuids.slice(0, 100),
+          totalResultCount: 100,
+        },
+        0
+      );
+      const reset = {
+        top: viewport.scrollTop,
+        retained:
+          neighbours.length > 0 &&
+          neighbours.every((el) => el.isConnected && el.getAttribute("aria-setsize") === "100"),
+        first: canvas.querySelector("[role=listitem]")?.getAttribute("aria-posinset"),
+      };
       controller.dispose();
-      return { layouts, at200Percent, restoredHasDestination, restoredIndex, restoredScrollTop };
+      return { layouts, at200Percent, restoredHasDestination, restoredIndex, restoredScrollTop, reset };
     });
 
     expect(evidence.layouts).toHaveLength(10);
@@ -426,6 +547,7 @@ browserIt("keeps comparison facts visible across widths, locales, and text zoom"
     }
     expect(evidence.restoredIndex).toBe(80);
     expect(evidence.restoredHasDestination).toBe(true);
+    expect(evidence.reset).toEqual({ top: 0, retained: true, first: "1" });
     expect(evidence.restoredScrollTop).toBe(80 * evidence.at200Percent.rowHeight);
   } finally {
     await browser.close();
@@ -878,6 +1000,7 @@ function stableHostMarkup(): string {
 
 declare global {
   interface Window {
+    updateEquipmentFilterBar: typeof updateEquipmentFilterBar;
     EquipmentStableCatalogue: typeof StableCatalogue;
     EquipmentStableCatalogueHost: typeof StableCatalogueHost;
   }

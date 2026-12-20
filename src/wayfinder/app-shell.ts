@@ -134,6 +134,7 @@ import {
   getFoundryEquipmentAcquisitionRuntime,
 } from "./application/equipment-acquisition-runtime-service.js";
 import { createEquipmentAcquisitionExecutionSession } from "./application/equipment-acquisition-session-service.js";
+import { updateEquipmentFilterBar } from "./application/equipment-filter-bar.js";
 import { profileEquipmentStage } from "./application/equipment-performance-profiler.js";
 import {
   assertEquipmentApplyAuthority,
@@ -359,6 +360,7 @@ type WayfinderRenderOptions = Record<string, unknown> & {
   wayfinderPickerViewRevision?: number;
   wayfinderSkippedReplacement?: boolean;
   wayfinderEquipmentUpdate?: boolean;
+  wayfinderFilterBarUpdated?: boolean;
   wayfinderEquipmentRequest?: StartingEquipmentRenderRequest;
   wayfinderEquipmentSourceRevision?: number;
   wayfinderEquipmentViewRevision?: number;
@@ -976,6 +978,10 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         options.wayfinderSkippedReplacement = true;
         return;
       }
+      if (equipmentRequest.intent === "facet" || equipmentRequest.intent === "search") {
+        options.wayfinderFilterBarUpdated = updateEquipmentFilterBar(content, result);
+        if (options.wayfinderFilterBarUpdated) return;
+      }
       super._replaceHTML(result, content, options);
       return;
     }
@@ -1019,7 +1025,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     if (!(root instanceof HTMLElement)) {
       return;
     }
-    markWayfinderKeyboardFocus(root);
+    if (!options.wayfinderFilterBarUpdated) markWayfinderKeyboardFocus(root);
     this.#pickerTraitSearch.bind(root);
 
     if (context.wayfinderRenderScope === "picker-search") {
@@ -1080,7 +1086,9 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
       if (committedSession) {
         this.#syncEquipmentResultWindow(committedSession.pane, context.equipmentRequest);
       }
-      const renderedParts = startingEquipmentPartsForIntent(context.equipmentRequest.intent);
+      const renderedParts = options.wayfinderFilterBarUpdated
+        ? []
+        : startingEquipmentPartsForIntent(context.equipmentRequest.intent);
       if (renderedParts.includes(EQUIPMENT_CART_PART)) this.#pendingEquipmentCartStepId = null;
       for (const part of renderedParts) {
         const target = root.querySelector<HTMLElement>(`[data-application-part="${part}"]`);
@@ -2782,10 +2790,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
 
   #clearStartingEquipmentFilters(stepId: string): void {
     const pane = this.#equipmentRenderSession?.pane;
+    // An empty selection overrides the default without leaving an "all" value that wins on the next toggle.
     this.#equipmentFiltersByStepId.set(stepId, {
-      availability: ["all"],
+      availability: [],
       ...(pane?.stepId === stepId && pane.titanMauler.required && !pane.titanMauler.selected
-        ? { "titan-mauler": ["all"] }
+        ? { "titan-mauler": [] }
         : {}),
     });
   }

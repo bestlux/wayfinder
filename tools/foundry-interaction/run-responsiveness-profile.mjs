@@ -65,6 +65,9 @@ export function summarize(samples) {
       n: group.length,
       ready50: quantile("ready", 0.5), ready95: quantile("ready", 0.95),
       frame50: quantile("present", 0.5), frame95: quantile("present", 0.95),
+      ...(group[0].beforeRender != null && {
+        beforeRender50: quantile("beforeRender", 0.5), beforeRender95: quantile("beforeRender", 0.95),
+      }),
       shells: group.filter((s) => s.shell).length, mounted: quantile("rows", 1),
       ...(group[0].longTasks != null && { longTasks: group.reduce((sum, s) => sum + s.longTasks, 0) }),
       ...(group[0].lastPresent != null && {

@@ -92,6 +92,16 @@ describe("Foundry responsiveness profile", () => {
     expect(result.showAll).not.toHaveProperty("calls50");
   });
 
+  it("separates purchase preparation through the render call from the finished cart", () => {
+    const result = summarize([
+      { name: "addFromPreview", beforeRender: 0, ready: 14, present: 25 },
+      { name: "addFromPreview", beforeRender: 8, ready: 15, present: 26 },
+      { name: "removeWithPreview", ready: 4, present: 17 },
+    ]);
+    expect(result.addFromPreview).toMatchObject({ beforeRender50: 0, beforeRender95: 8, ready50: 14, frame95: 26 });
+    expect(result.removeWithPreview).not.toHaveProperty("beforeRender50");
+  });
+
   it("keeps whole burst and last input timings separate and counts all renders", () => {
     const result = summarize([
       { name: "burst", ready: 72, present: 85, lastReady: 31, lastPresent: 44, renders: 1 },

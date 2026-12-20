@@ -149,7 +149,7 @@ globalThis.__wfProfile = (() => {
     }
   }
 
-  function trackCalls(calls) {
+  function trackCalls(calls, onRender) {
     const restore = [];
     function wrap(owner, method) {
       const original = owner[method];
@@ -158,6 +158,7 @@ globalThis.__wfProfile = (() => {
       const own = Object.hasOwn(owner, method);
       owner[method] = function (...args) {
         calls[method]++;
+        if (method === "render") onRender?.();
         return original.apply(this, args);
       };
       restore.push(() => {
@@ -178,8 +179,10 @@ globalThis.__wfProfile = (() => {
     const actions = buildActions(mode, gearTotal);
     const warmups = mode === "compact" ? 0 : mode === "level" ? 1 : 2;
     if (!PerformanceObserver.supportedEntryTypes.includes("longtask")) throw Error("Long tasks unavailable.");
-    const calls = globalThis.__wfProfileCalls ?? (mode === "gearTyping" ? {} : null);
-    const restore = calls && trackCalls(calls);
+    const trackPurchase = mode === "buy" || mode === "gearPreview";
+    const calls = globalThis.__wfProfileCalls ?? (mode === "gearTyping" || trackPurchase ? {} : null);
+    let firstRender;
+    const restore = calls && trackCalls(calls, trackPurchase ? () => { firstRender ??= performance.now(); } : null);
     let longTasks = 0;
     const tasks = new PerformanceObserver((list) => { longTasks += list.getEntries().length; });
     const sample = (measured) => async (name, action, correct, burst) => {
@@ -187,6 +190,7 @@ globalThis.__wfProfile = (() => {
       const rail = q(".wizard-rail");
       const first = q(".option-row");
       if (calls) for (const key of Object.keys(calls)) calls[key] = 0;
+      firstRender = undefined;
       longTasks = 0;
       tasks.observe({ type: "longtask" });
       const start = performance.now();
@@ -198,8 +202,14 @@ globalThis.__wfProfile = (() => {
       longTasks += tasks.takeRecords().length;
       tasks.disconnect();
       if (!correct()) throw Error("Stale result.");
+      // Includes the command queue and purchase validation, before any cart rendering.
+      const purchase = name === "quickAdd" || name === "addFromPreview";
+      if (purchase && trackPurchase && (calls.render !== 1 || !(firstRender >= start && firstRender <= start + ready))) {
+        throw Error("Expected a single purchase render before cart readiness.");
+      }
       if (name && measured) rows.push({
         name, ready: +ready.toFixed(1), present: +present.toFixed(1),
+        ...(purchase && trackPurchase && { beforeRender: +(firstRender - start).toFixed(1) }),
         shell: rail !== q(".wizard-rail"), firstReplaced: !!first && !first.isConnected,
         rows: all(browsing(mode) || purchasing(mode) ? "[data-equipment-item]" : ".option-row").length,
         ...((browsing(mode) || purchasing(mode)) && { results: total() }),

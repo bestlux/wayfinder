@@ -22,6 +22,7 @@ export interface EquipmentStableCatalogueRow {
 }
 
 export interface EquipmentStableCatalogueProjection {
+  readonly keepViewport?: boolean;
   /** Changes for any visible row state change. */
   readonly key: string;
   /** Identifies the ordered source UUID sequence; equal keys guarantee equal order. */
@@ -139,6 +140,24 @@ export class EquipmentStableCatalogue {
       this.#projection !== null &&
       this.#projection.orderKey === projection.orderKey &&
       this.#projection.sourceUuids.length === projection.sourceUuids.length;
+    // Cart and preview updates change row facts without moving the viewport. ResizeObserver
+    // handles any subsequent change to available height, including a taller cart.
+    if (
+      projection.keepViewport &&
+      preservesOrder &&
+      this.#resizeObserver &&
+      this.#projection?.criteriaRevision === projection.criteriaRevision &&
+      this.#projection.sourceRevision === projection.sourceRevision &&
+      restoreScrollTop === this.#lastScrollTop
+    ) {
+      this.#projection = projection;
+      this.#patchProjectionDatasets(projection);
+      for (const mounted of this.#mountedBySourceUuid.values()) {
+        const row = this.#rowAt(mounted.index);
+        if (row !== mounted.row) patchMountedRow(mounted, row);
+      }
+      return;
+    }
     if (!preservesOrder) {
       const indices = new Map<string, number>();
       projection.sourceUuids.forEach((sourceUuid, index) => {

@@ -153,7 +153,8 @@ export function bindWayfinderInteractions(
     }
 
     const previousScrollTop = scrollById.get(scrollId);
-    if (typeof previousScrollTop === "number") {
+    // Freshly rendered containers already start at zero. Writing scrollTop forces layout.
+    if (previousScrollTop) {
       scrollable.scrollTop = previousScrollTop;
     }
 

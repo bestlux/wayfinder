@@ -158,7 +158,7 @@ export function startingEquipmentCartIntent(
   const line =
     command.type === "add-line"
       ? command.line
-      : command.type === "remove-line"
+      : command.type === "remove-line" || command.type === "set-quantity"
         ? draft.acquisition?.lines.find((candidate) => candidate.lineId === command.lineId)
         : null;
   if (line?.funding.lane === "currency") return "cart";

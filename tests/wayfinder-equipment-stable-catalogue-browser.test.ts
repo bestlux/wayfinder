@@ -236,26 +236,49 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       };
       const initialKeyboardFocusMarker = firstRoot.querySelector("button")?.getAttribute("data-keyboard-focus");
       const updatedRows = [...rows];
-      updatedRows[0] = { ...rows[0]!, name: "Updated Equipment 0", canAdd: false, quickAdd: undefined };
-      controller.setProjection({
-        key: "fixture:preview",
-        orderKey: "fixture-order",
-        stepId: "starting-equipment-level-1",
-        renderedQuery: "",
-        totalResultCount: updatedRows.length,
-        resultOffset: 0,
-        resultLimit: 120,
-        viewRevision: 2,
-        sourceRevision: 1,
-        criteriaRevision: 0,
-        sourceUuids: updatedRows.map((row) => row.sourceUuid),
-        rowAt: (index) => {
-          rowProjectionCalls += 1;
-          return updatedRows[index]!;
+      updatedRows[0] = {
+        ...rows[0]!,
+        name: "Updated Equipment 0",
+        previewing: true,
+        canAdd: false,
+        quickAdd: undefined,
+      };
+      // A purchase should re-evaluate the mounted controls without forcing synchronous layout.
+      let heightReads = 0;
+      const height = viewport.clientHeight;
+      Object.defineProperty(viewport, "clientHeight", {
+        configurable: true,
+        get: () => {
+          heightReads += 1;
+          return height;
         },
       });
+      controller.setProjection(
+        {
+          keepViewport: true,
+          key: "fixture:preview",
+          orderKey: "fixture-order",
+          stepId: "starting-equipment-level-1",
+          renderedQuery: "",
+          totalResultCount: updatedRows.length,
+          resultOffset: 0,
+          resultLimit: 120,
+          viewRevision: 2,
+          sourceRevision: 1,
+          criteriaRevision: 0,
+          sourceUuids: updatedRows.map((row) => row.sourceUuid),
+          rowAt: (index) => {
+            rowProjectionCalls += 1;
+            return updatedRows[index]!;
+          },
+        },
+        0
+      );
+      Reflect.deleteProperty(viewport, "clientHeight");
       const volatilePatchProjectionCalls = rowProjectionCalls - initialRowProjectionCalls;
       const stableOrderUpdate = {
+        heightReads,
+        selected: firstRoot.querySelector("[data-equipment-item]")?.getAttribute("aria-pressed"),
         quickAdd,
         inactive: add.hidden && add.disabled && !add.hasAttribute("data-equipment-quick-add"),
         focusedPreview: document.activeElement === firstRoot.querySelector("[data-equipment-item]"),
@@ -357,6 +380,8 @@ browserIt("mounts real rows synchronously across jumps and pins the focused row"
       previewedSourceUuid: "Compendium.pf2e.equipment-srd.Item.720",
       stableViewport: true,
       stableOrderUpdate: {
+        heightReads: 0,
+        selected: "true",
         indexBuilds: "1",
         nodePreserved: true,
         updatedName: "Updated Equipment 0",

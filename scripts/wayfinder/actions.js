@@ -40,7 +40,8 @@ export function bindWayfinderInteractions(root, handlers, scrollById, pendingSea
             continue;
         }
         const previousScrollTop = scrollById.get(scrollId);
-        if (typeof previousScrollTop === "number") {
+        // Freshly rendered containers already start at zero. Writing scrollTop forces layout.
+        if (previousScrollTop) {
             scrollable.scrollTop = previousScrollTop;
         }
         scrollable.addEventListener("scroll", handlers.onScrollableScroll, { passive: true });

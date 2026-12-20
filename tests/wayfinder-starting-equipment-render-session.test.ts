@@ -153,6 +153,12 @@ describe("starting equipment render session", () => {
     const unreviewed = reviewedDraft("unreviewed");
     expect(startingEquipmentCartIntent(unreviewed, { type: "add-line", line: acquisitionLine() })).toBe("cart");
     expect(startingEquipmentCartIntent(unreviewed, { type: "remove-line", lineId: "line-1" })).toBe("cart");
+    expect(startingEquipmentCartIntent(unreviewed, { type: "set-quantity", lineId: "line-1", quantity: 3 })).toBe(
+      "cart"
+    );
+    expect(
+      startingEquipmentCartIntent(unreviewed, { type: "set-quantity", lineId: "missing", quantity: 3 })
+    ).toBeUndefined();
     expect(startingEquipmentCartIntent(unreviewed, { type: "remove-line", lineId: "missing" })).toBeUndefined();
     expect(startingEquipmentCartIntent(unreviewed, { type: "review-purchases" })).toBeUndefined();
     expect(canUseStartingEquipmentCommandPartial(unreviewed, "cart")).toBe(true);

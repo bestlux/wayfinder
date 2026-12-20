@@ -35,6 +35,7 @@ import { assertDraftSideEffectAllowed, assertFailedApplyRecoveryCandidateCurrent
 import { equipmentLineFocusId, restoreEquipmentFocusAfterRender, STARTING_EQUIPMENT_REVIEW_FOCUS_ID, STARTING_EQUIPMENT_STATUS_FOCUS_ID, startingEquipmentFocusCandidates, } from "./application/equipment-accessibility.js";
 import { ConfiguredItemHandoffRequiredError, commitTitanMaulerLineSynchronization, EquipmentQuickAddChangedError, getFoundryEquipmentAcquisitionRuntime, } from "./application/equipment-acquisition-runtime-service.js";
 import { createEquipmentAcquisitionExecutionSession } from "./application/equipment-acquisition-session-service.js";
+import { updateEquipmentCart } from "./application/equipment-cart-update.js";
 import { updateEquipmentFilterBar } from "./application/equipment-filter-bar.js";
 import { profileEquipmentStage } from "./application/equipment-performance-profiler.js";
 import { assertEquipmentApplyAuthority, requiresEquipmentStartConfirmation, } from "./application/equipment-policy-service.js";
@@ -150,19 +151,21 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     #equipmentStableCatalogue = new EquipmentStableCatalogueHost({
         onQuickAdd: (event) => void this.#onActionClick(event),
         onPreview: (row, button, stepId) => {
+            // Focus the durable control before the async preview. The eventual render must
+            // not steal focus back from a player who has moved to a different control.
+            this.#pendingEquipmentFocusIds = null;
+            if (button.ownerDocument.activeElement !== button)
+                button.focus({ preventScroll: true });
             this.#rememberInteractiveState();
-            this.#pendingEquipmentFocusIds = [row.previewFocusId];
             const root = this.element;
             const renderedPreviewSourceUuid = root instanceof HTMLElement
                 ? root.querySelector("[data-equipment-preview]")?.dataset.equipmentPreview
                 : undefined;
             if (this.#equipmentPreviewByStepId.get(stepId) === row.sourceUuid &&
                 renderedPreviewSourceUuid === row.sourceUuid) {
-                this.#pendingEquipmentFocusIds = null;
                 return;
             }
             this.#equipmentPreviewByStepId.set(stepId, row.sourceUuid);
-            button.setAttribute("aria-pressed", "true");
             this.#renderStartingEquipmentPartial(stepId, "preview");
         },
     });
@@ -564,6 +567,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 if (options.wayfinderFilterBarUpdated)
                     return;
             }
+            if (equipmentRequest.intent === "cart") {
+                const targets = updateEquipmentCart(content, result, this.#pendingEquipmentFocusIds);
+                if (targets)
+                    options.wayfinderCartTargets = [...targets, ...Object.values(result)];
+            }
             super._replaceHTML(result, content, options);
             return;
         }
@@ -603,7 +611,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         if (!(root instanceof HTMLElement)) {
             return;
         }
-        if (!options.wayfinderFilterBarUpdated)
+        if (context.wayfinderRenderScope !== "equipment")
             markWayfinderKeyboardFocus(root);
         this.#pickerTraitSearch.bind(root);
         if (context.wayfinderRenderScope === "picker-search") {
@@ -653,10 +661,12 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
                 : startingEquipmentPartsForIntent(context.equipmentRequest.intent);
             if (renderedParts.includes(EQUIPMENT_CART_PART))
                 this.#pendingEquipmentCartStepId = null;
-            for (const part of renderedParts) {
-                const target = root.querySelector(`[data-application-part="${part}"]`);
+            const targets = options.wayfinderCartTargets ??
+                renderedParts.map((part) => root.querySelector(`[data-application-part="${part}"]`));
+            for (const target of targets) {
                 if (!target)
                     continue;
+                markWayfinderKeyboardFocus(target);
                 bindWayfinderInteractions(target, {
                     onActionClick: this.#onActionClick,
                     onSearchInput: this.#onSearchInput,
@@ -670,7 +680,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             }
             const mountedRowSource = committedSession ? startingEquipmentCatalogueRowSource(committedSession.pane) : null;
             const mountedRowCountBefore = mountedRowSource?.projectedRowCount ?? 0;
-            profileEquipmentStage("mounted-row-projection", () => this.#mountEquipmentStableCatalogue(root, committedSession), () => ({
+            profileEquipmentStage("mounted-row-projection", () => this.#mountEquipmentStableCatalogue(root, committedSession, context.equipmentRequest.intent), () => ({
                 matchedRecordCount: committedSession?.pane.catalogue.totalResultCount ?? 0,
                 projectedRowCount: (mountedRowSource?.projectedRowCount ?? 0) - mountedRowCountBefore,
             }));
@@ -1513,7 +1523,11 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             }
             const before = draftFingerprint(this.#draft);
             try {
-                await this.#executeStartingEquipmentCommand(stepId, { type: "set-quantity", lineId, quantity: parsed.requestedQuantity }, "quantity");
+                await this.#executeStartingEquipmentCommand(stepId, {
+                    type: "set-quantity",
+                    lineId,
+                    quantity: parsed.requestedQuantity,
+                });
             }
             finally {
                 if (draftFingerprint(this.#draft) !== before)
@@ -1870,7 +1884,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
             await this.#executeStartingEquipmentCommand(stepId, { type: "remove-line", lineId });
             return;
         }
-        await this.#executeStartingEquipmentCommand(stepId, { type: "set-quantity", lineId, quantity }, "quantity");
+        await this.#executeStartingEquipmentCommand(stepId, { type: "set-quantity", lineId, quantity });
     }
     #equipmentLineRelocationCandidates(lineId) {
         const lines = this.#requireDraft().acquisition?.lines ?? [];
@@ -1893,7 +1907,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
     #equipmentResultWindow(stepId) {
         return this.#equipmentResultWindowState(stepId).committed;
     }
-    #mountEquipmentStableCatalogue(root, session) {
+    #mountEquipmentStableCatalogue(root, session, intent) {
         if (!session) {
             this.#equipmentStableCatalogue.dispose();
             return;
@@ -1903,6 +1917,7 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         this.#equipmentStableCatalogue.update({
             root,
             projection: {
+                keepViewport: intent === "preview" || intent === "cart",
                 key: `${session.identity.sourceRevision}:${session.viewRevision}:${session.pane.catalogue.search}`,
                 orderKey: session.pane.catalogue.rowOrderKey,
                 stepId: session.pane.stepId,

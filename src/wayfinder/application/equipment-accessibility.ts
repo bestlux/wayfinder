@@ -92,7 +92,7 @@ export function restoreEquipmentFocus(root: ParentNode, candidateIds: readonly s
   for (const candidateId of candidateIds) {
     const candidate = controls.find((control) => control.dataset.wayfinderFocusId === candidateId);
     if (candidate && !isDisabled(candidate)) {
-      candidate.focus();
+      if (candidate.ownerDocument?.activeElement !== candidate) candidate.focus();
       return candidate;
     }
   }

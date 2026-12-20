@@ -314,6 +314,41 @@ describe("equipment acquisition runtime", () => {
     expect(prepareConfiguredItem).toHaveBeenCalledWith(expect.objectContaining({ targetSize: "large" }));
   });
 
+  it("isolates configured weapons without a base identity from the rest of a filtered shelf", async () => {
+    const sources = [dagger(), dagger({ id: "orphan", name: "Dire Blade", materialType: "cold-iron" })];
+    const orphanUuid = `Compendium.${PACK_ID}.Item.orphan`;
+    const prepareBrowsePhysicalItems = vi.fn(prepareTestBrowsePhysicalItems);
+    const { runtime, request } = fixture(
+      {
+        getIndex: vi.fn(async () => sources),
+        getDocument: vi.fn(async (id) => document(sources.find((source) => source._id === id)!)),
+      },
+      { prepareBrowsePhysicalItems }
+    );
+    const filtered = { ...request, query: "D", filters: { type: ["weapon"] } };
+    const blocked = {
+      sourceUuid: orphanUuid,
+      available: false,
+      priceCopper: null,
+      unavailableReason: expect.stringMatching(/base-item identity/i),
+    };
+    await expect(runtime.uiAdapter.project(filtered).then(materializedProjection)).resolves.toMatchObject({
+      state: "ready",
+      records: [{ sourceUuid: DAGGER_UUID, available: true, priceCopper: 20 }, blocked],
+    });
+    expect(prepareBrowsePhysicalItems.mock.calls[0]![0].entries.map((entry) => entry.key)).toEqual([DAGGER_UUID]);
+    await expect(runtime.uiAdapter.project({ ...filtered, previewSourceUuid: orphanUuid })).resolves.toMatchObject({
+      state: "ready",
+      previewRecord: blocked,
+    });
+    await expect(runtime.uiAdapter.prepareLine({ ...request, sourceUuid: orphanUuid })).rejects.toThrow(
+      /base-item identity/i
+    );
+    await expect(runtime.uiAdapter.prepareLine({ ...request, sourceUuid: DAGGER_UUID })).resolves.toMatchObject({
+      price: { linePriceCopper: 20 },
+    });
+  });
+
   it("hands specific configured magic items to the PF2E inventory sheet", async () => {
     const specific = dagger({
       id: "specific",

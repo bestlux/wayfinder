@@ -1728,6 +1728,13 @@ async function buildResolvedPrice(input: {
       priceFingerprint: input.resolved.priceFingerprint,
     };
   }
+  // Batch classification must keep malformed configurations out of ordinary pricing.
+  // Reject them here so browsing can disable just this row and purchases still fail closed.
+  if (!configuration.baseItem) {
+    throw new UnsupportedPreparedPriceError(
+      "Configured equipment has no exact PF2E base-item identity; use the inventory sheet."
+    );
+  }
   const handoffError = (issue: ConfiguredItemHandoffReason["issue"]): ConfiguredItemHandoffRequiredError =>
     new ConfiguredItemHandoffRequiredError({
       code: "unsafe-configured-item",
@@ -2028,12 +2035,9 @@ function configuredItemFacts(source: unknown, itemType: string) {
     normalizedMaterial.type !== null ||
     normalizedMaterial.grade !== null;
   if (!configured) return null;
-  if (typeof baseItem !== "string" || !baseItem.trim()) {
-    throw new Error("Configured equipment has no exact PF2E base-item identity; use the inventory sheet.");
-  }
   return {
     itemType,
-    baseItem: baseItem.trim(),
+    baseItem: typeof baseItem === "string" ? baseItem.trim() : null,
     specific,
     runes: cloneData(runes),
     material: normalizedMaterial,

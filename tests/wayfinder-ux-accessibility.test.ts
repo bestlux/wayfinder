@@ -15,7 +15,9 @@ describe("Wayfinder UX accessibility", () => {
       'class="wizard-stage" data-wayfinder-scroll-id="{{#if activePane}}{{activePane.stepId}}:stage{{else}}wizard-stage{{/if}}"'
     );
     expect(receipt).toContain('data-wayfinder-scroll-id="acquisition-receipt"');
-    expect(detail).toContain('data-wayfinder-scroll-id="{{activePane.stepId}}:equipment-detail"');
+    expect(detail).toContain('data-wayfinder-scroll-id="{{../activePane.stepId}}:equipment-detail:{{sourceUuid}}"');
+    expect(detail).toContain('class="equipment-detail-reading" role="region" tabindex="0" aria-label="{{name}}"');
+    expect(detail.indexOf('data-funding="currency"')).toBeLessThan(detail.indexOf('class="equipment-detail-reading"'));
     expect(cart).toContain('data-wayfinder-scroll-id="{{activePane.stepId}}:equipment-cart"');
     expect(catalogue).toContain('data-wayfinder-scroll-id="{{activePane.stepId}}:equipment-source-filters"');
   });

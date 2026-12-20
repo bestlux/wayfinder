@@ -59,6 +59,105 @@ browserIt(
 );
 
 browserIt(
+  "keeps preview funding choices reachable while reading long item descriptions",
+  async () => {
+    const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      const content = equipmentContent.replace(emptyDetail, longPreview);
+      for (const [width, fontSize] of [
+        [1240, 16],
+        [980, 16],
+        [760, 16],
+        [760, 20],
+      ]) {
+        const scenario = `${width}px with ${fontSize}px text`;
+        await page.setContent(layoutFixture(width, "starting-equipment-pane", content));
+        const detail = page.locator(".equipment-detail");
+        if (fontSize > 16) {
+          // At enlarged text sizes the preview stacks below the catalogue.
+          await page.addStyleTag({ content: `html { font-size: ${fontSize}px; }` });
+          await detail.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        }
+        const reading = detail.getByRole("region", { name: "Longsword" });
+        const purchase = detail.getByRole("group", { name: "How you'll pay for it" });
+        expect(
+          await purchase.evaluate((element) => element.scrollWidth - element.clientWidth),
+          scenario
+        ).toBeLessThanOrEqual(1);
+        const range = await reading.evaluate((element) => element.scrollHeight - element.clientHeight);
+        expect(range, scenario).toBeGreaterThan(500);
+        for (const offset of [0, Math.round(range / 2), range]) {
+          const position = await reading.evaluate((element, top) => {
+            element.scrollTop = top;
+            return element.scrollTop;
+          }, offset);
+          expect(position, scenario).toBeCloseTo(offset, 0);
+          for (const selector of [".equipment-detail-price", "[data-funding=currency]", "[data-funding=allowance]"]) {
+            expect(await purchase.locator(selector).evaluate(exposed), `${scenario}, ${offset}px, ${selector}`).toBe(
+              true
+            );
+          }
+        }
+
+        await reading.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        await page.locator(".equipment-result").last().focus();
+        for (const selector of ["[data-funding=currency]", "[data-funding=allowance]", ".equipment-detail-reading"]) {
+          await page.keyboard.press("Tab");
+          expect(
+            await detail.locator(selector).evaluate((element) => element === document.activeElement),
+            scenario
+          ).toBe(true);
+        }
+        await page.keyboard.press("End");
+        await page.waitForFunction(() => {
+          const region = document.querySelector(".equipment-detail-reading")!;
+          return region.scrollTop + region.clientHeight >= region.scrollHeight - 1;
+        });
+        await page.keyboard.press("Tab");
+        expect(await reading.locator("a").evaluate((element) => element === document.activeElement), scenario).toBe(
+          true
+        );
+        expect(await reading.locator("a").evaluate(exposed), scenario).toBe(true);
+        expect(await purchase.locator("[data-funding=currency]").evaluate(exposed), scenario).toBe(true);
+
+        // Several eligible allowance levels may need their own scroll area.
+        const allowances = purchase.locator("[data-funding=allowance]");
+        await allowances.evaluate((button) => {
+          for (let level = 4; level <= 19; level++) {
+            const extra = button.cloneNode(true) as HTMLElement;
+            extra.textContent = `Use a level ${level} permanent item allowance`;
+            button.parentElement!.append(extra);
+          }
+        });
+        expect(
+          await purchase.evaluate((element) => element.scrollHeight - element.clientHeight),
+          scenario
+        ).toBeGreaterThan(0);
+        expect(await purchase.locator(".equipment-detail-price").evaluate(exposed), scenario).toBe(true);
+        expect(await purchase.locator("[data-funding=currency]").evaluate(exposed), scenario).toBe(true);
+        await allowances.last().focus();
+        expect(await allowances.last().evaluate(exposed), scenario).toBe(true);
+        expect(await reading.evaluate((element) => element.clientHeight), scenario).toBeGreaterThan(0);
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+  20_000
+);
+
+function exposed(element: Element): boolean {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  if (!width || !height) return false;
+  return [0.1, 0.5, 0.9].every((fraction) =>
+    element.contains(document.elementFromPoint(left + width * fraction, top + height * fraction))
+  );
+}
+
+browserIt(
   "keeps the kit and three full rows in view while the compact step list opens locally",
   async () => {
     const browser = await chromium.launch({ executablePath: chromePath, headless: true });
@@ -187,6 +286,29 @@ const cartLine = `
     <div class="equipment-quantity">1</div><button>Remove</button>
   </article>`;
 
+const emptyDetail = '<aside class="equipment-detail">Equipment detail</aside>';
+const longPreview = `
+  <aside class="equipment-detail" data-application-part="equipment-detail" data-equipment-preview="item-35">
+    <div class="equipment-detail-purchase" role="group" aria-label="How you'll pay for it">
+      <span class="equipment-detail-price">2 gp</span>
+      <div class="equipment-detail-actions">
+        <button class="primary compact" data-funding="currency"><i aria-hidden="true"></i>Buy with coin</button>
+        <button class="secondary compact" data-funding="allowance"><i aria-hidden="true"></i>Use a level 3 permanent item allowance</button>
+      </div>
+    </div>
+    <div class="equipment-detail-reading" role="region" tabindex="0" aria-label="Longsword">
+      <header class="equipment-detail-banner">
+        <span class="equipment-detail-art"></span>
+        <div class="equipment-detail-heading"><h4>Longsword</h4></div>
+      </header>
+      <dl class="detail-grid equipment-detail-stats"><div class="detail-row"><dt>Level</dt><dd>3</dd></div></dl>
+      <section class="equipment-detail-description preview-description prose">
+        ${"<p>A paragraph describing how this weapon is used in combat.</p>".repeat(60)}
+        <a href="#weapon">Weapon rules</a>
+      </section>
+    </div>
+  </aside>`;
+
 const equipmentContent = `
   <section class="equipment-policy-summary">
     <dl class="equipment-policy-primary">
@@ -210,7 +332,7 @@ const equipmentContent = `
         <div class="equipment-result-list">${results}</div>
       </div>
     </section>
-    <aside class="equipment-detail">Equipment detail</aside>
+    ${emptyDetail}
     <section class="equipment-cart">
       <header class="equipment-cart-summary"><span class="equipment-purse">Remaining 15 gp</span></header>
       <div class="equipment-cart-lines">${cartLine.repeat(10)}</div>

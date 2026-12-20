@@ -961,10 +961,41 @@
 
 /* ── Detail panel ──────────────────────────────────────── */
 
-.wayfinder-app .equipment-detail {
+.wayfinder-app .equipment-detail.is-empty,
+.wayfinder-app .equipment-detail-reading,
+.wayfinder-app .equipment-detail-purchase {
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--wf-rule) transparent;
+}
+
+.wayfinder-app .equipment-detail-reading {
+  flex: 1 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.wayfinder-app .equipment-detail-reading:focus-visible {
+  outline: 2px solid var(--wf-primary);
+  outline-offset: -2px;
+}
+
+/* Keep funding outside the reading area. Long lists of allowances can scroll independently. */
+.wayfinder-app .equipment-detail-purchase {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  max-height: 50%;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--wf-rule-strong);
+  background: rgba(241, 233, 217, 0.65);
+}
+
+.wayfinder-app .equipment-detail-purchase .equipment-unavailable {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
 .wayfinder-app .equipment-detail-banner {
@@ -1017,7 +1048,9 @@
 }
 
 .wayfinder-app .equipment-detail-price {
-  grid-column: 2;
+  align-self: flex-start;
+  padding-top: 0.35rem;
+  overflow-wrap: anywhere;
   color: var(--wf-primary);
   font: 700 1.05rem / 1 var(--serif, serif);
 }
@@ -1067,8 +1100,7 @@
   overflow-wrap: anywhere;
 }
 
-.wayfinder-app .equipment-detail-traits-label,
-.wayfinder-app .equipment-detail-actions-label {
+.wayfinder-app .equipment-detail-traits-label {
   color: var(--wf-primary);
   font: 700 0.5rem / 1.2 var(--sans-serif, sans-serif);
   letter-spacing: 0.07em;
@@ -1080,16 +1112,17 @@
   flex-wrap: wrap;
   gap: 0.25rem;
   align-items: center;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  flex: 1 1 min-content;
   min-width: 0;
-  margin-top: 0.4rem;
-  padding: 0.45rem 0.5rem;
-  border-top: 1px solid rgba(95, 77, 57, 0.16);
-  background: rgba(241, 233, 217, 0.5);
 }
 
-.wayfinder-app .equipment-detail-actions-label {
-  flex-basis: 100%;
+.wayfinder-app .equipment-detail-actions button {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .wayfinder-app .equipment-detail-actions button i {
@@ -1098,7 +1131,7 @@
 }
 
 .wayfinder-app .equipment-detail-actions .primary.compact {
-  min-height: 1.45rem;
+  min-height: 1.75rem;
   padding: 0.2rem 0.5rem;
   font-size: 0.7rem;
 }

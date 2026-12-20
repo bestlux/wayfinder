@@ -13,6 +13,7 @@ export function bindWayfinderInteractions(root, handlers, scrollById, pendingSea
     const equipmentSearch = root.querySelector("[data-wayfinder-equipment-search]");
     if (equipmentSearch) {
         equipmentSearch.addEventListener("input", handlers.onEquipmentSearchInput);
+        equipmentSearch.addEventListener("compositionend", handlers.onEquipmentSearchInput);
     }
     const equipmentSourceSearch = root.querySelector("[data-wayfinder-equipment-source-search], [data-wayfinder-equipment-trait-search]");
     if (equipmentSourceSearch) {

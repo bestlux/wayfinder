@@ -101,6 +101,19 @@ describe("equipment catalogue filters", () => {
     });
   });
 
+  it("keeps selected zero-count facets and the full level range when text excludes every entry", () => {
+    const entries = [entry({ level: 0 }), entry({ level: 8, itemType: "armor" })];
+    const selectedValues = { type: ["armor"], level: ["1:4"] };
+    const filters = normalizeEquipmentCatalogueFilters({ query: "no hit", filters: selectedValues });
+    const result = projectEquipmentCatalogueFilters({ entries, filters, selectedValues });
+    expect(result.matchedEntries).toEqual([]);
+    expect(result.facets).toEqual([
+      expect.objectContaining({ key: "availability", value: "available", count: 0 }),
+      expect.objectContaining({ key: "type", value: "armor", count: 0 }),
+    ]);
+    expect(result.levelFacet).toMatchObject({ values: [0, 1, 4, 8], fullMinimum: 0, fullMaximum: 8 });
+  });
+
   it.each([
     ["one", { type: ["armor"], level: ["1:4"] }, ""],
     ["zero", { level: ["1:4"] }, "no matching equipment"],

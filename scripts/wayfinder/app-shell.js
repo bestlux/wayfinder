@@ -1316,10 +1316,15 @@ export class WayfinderApp extends foundry.applications.api.HandlebarsApplication
         const input = event.currentTarget;
         if (!input)
             return;
-        scheduleEquipmentSearchInput(input, this.#equipmentSearchScheduler, ({ stepId, query, cursor }) => {
+        // Typing supersedes pending button focus, even while an IME is still composing.
+        this.#pendingEquipmentFocusIds = null;
+        this.#pendingEquipmentSourceSearchFocus = null;
+        if (event instanceof InputEvent && event.isComposing)
+            return;
+        const previousQuery = this.#equipmentSearchByStepId.get(input.dataset.stepId ?? "") ?? "";
+        scheduleEquipmentSearchInput(input, this.#equipmentSearchScheduler, previousQuery, ({ stepId, query, cursor }) => {
             this.#resetEquipmentResultWindow(stepId);
             this.#equipmentSearchByStepId.set(stepId, query);
-            this.#pendingEquipmentSourceSearchFocus = null;
             this.#pendingSearchFocus = { stepId, cursor };
             this.#equipmentScheduledRenderIntent = "search";
         });

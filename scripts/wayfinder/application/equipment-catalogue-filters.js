@@ -15,7 +15,6 @@ const FILTER_FAILURE = Object.freeze({
     titanMauler: 1 << 4,
     trait: 1 << 5,
     type: 1 << 6,
-    query: 1 << 7,
 });
 const FACET_KEYS = Object.freeze(["availability", "type", "rarity", "source", "trait"]);
 const IMMUTABLE_ENTRY_FILTER_FACTS = new WeakMap();
@@ -103,6 +102,10 @@ export function projectEquipmentCatalogueFilters(input) {
     for (const entry of entries) {
         const facts = equipmentCatalogueEntryFilterFacts(entry, filters.queryTerms.length > 0);
         allLevels.add(facts.level);
+        // Every facet respects the text query. Only the full level range needs unmatched entries.
+        if (filters.queryTerms.length > 0 && !filters.queryTerms.every((term) => facts.searchable?.includes(term))) {
+            continue;
+        }
         valuesByKey.get("type")?.add(facts.itemType);
         valuesByKey.get("rarity")?.add(facts.rarity);
         valuesByKey.get("source")?.add(facts.publicationSlug);
@@ -284,9 +287,6 @@ function equipmentCatalogueFilterFailures(facts, filters) {
     }
     if (filters.levelRange && (facts.level < filters.levelRange.minimum || facts.level > filters.levelRange.maximum)) {
         failures |= FILTER_FAILURE.level;
-    }
-    if (filters.queryTerms.length > 0 && !filters.queryTerms.every((term) => facts.searchable?.includes(term))) {
-        failures |= FILTER_FAILURE.query;
     }
     return failures;
 }

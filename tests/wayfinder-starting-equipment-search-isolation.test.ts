@@ -106,6 +106,15 @@ describe("starting equipment search isolation", () => {
     expect(catalogue).toContain('data-application-part="equipment-catalogue"');
   });
 
+  it("releases obsolete button focus on input and defers composition until the final text", () => {
+    const start = appShell.indexOf("#onEquipmentSearchInput = ");
+    const handler = appShell.slice(start, appShell.indexOf("#onEquipmentSourceSearchInput = ", start));
+    expect(handler).toMatch(
+      /#pendingEquipmentFocusIds = null;[\s\S]*event\.isComposing\) return;[\s\S]*scheduleEquipmentSearchInput\(/
+    );
+    expect(actions).toContain('equipmentSearch.addEventListener("compositionend", handlers.onEquipmentSearchInput)');
+  });
+
   it("keeps the stable catalogue host outside all replaceable application parts", () => {
     const pane = readFileSync(resolve("templates/wayfinder/starting-equipment-pane.hbs"), "utf8");
     const catalogue = readFileSync(resolve("templates/wayfinder/starting-equipment-catalogue.hbs"), "utf8");

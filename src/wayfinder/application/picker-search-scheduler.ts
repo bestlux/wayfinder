@@ -49,7 +49,8 @@ export class PickerSearchScheduler {
     return this.#viewRevision;
   }
 
-  schedule(stepId: string, query: string, timing: "debounced" | "immediate" = "debounced"): PickerSearchRequest | null {
+  // A zero delay still combines inputs in the same turn. Discrete actions can run immediately.
+  schedule(stepId: string, query: string, delayMs: number | "immediate" = this.#delayMs): PickerSearchRequest | null {
     if (this.#disposed) {
       return null;
     }
@@ -64,7 +65,7 @@ export class PickerSearchScheduler {
     this.#ready = false;
     if (this.#preemptInFlight) this.#abortInFlight();
     this.#clearTimer();
-    if (timing === "immediate") {
+    if (delayMs === "immediate") {
       this.#ready = true;
       void this.#drain();
       return request;
@@ -73,7 +74,7 @@ export class PickerSearchScheduler {
       this.#timer = null;
       this.#ready = true;
       void this.#drain();
-    }, this.#delayMs);
+    }, delayMs);
     return request;
   }
 

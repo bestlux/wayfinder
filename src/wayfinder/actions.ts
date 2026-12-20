@@ -121,6 +121,7 @@ export function bindWayfinderInteractions(
   const equipmentSearch = root.querySelector<HTMLInputElement>("[data-wayfinder-equipment-search]");
   if (equipmentSearch) {
     equipmentSearch.addEventListener("input", handlers.onEquipmentSearchInput);
+    equipmentSearch.addEventListener("compositionend", handlers.onEquipmentSearchInput);
   }
 
   const equipmentSourceSearch = root.querySelector<HTMLInputElement>(

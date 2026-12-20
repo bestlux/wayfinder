@@ -11,7 +11,7 @@ describe("equipment search input service", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("coalesces at 24ms and retains the final query and pending focus caret for one render", async () => {
+  it("coalesces rapid typing while capturing the latest query and caret synchronously", async () => {
     const rendered: PickerSearchRequest[] = [];
     const captured: EquipmentSearchInputState[] = [];
     const scheduler = createEquipmentSearchScheduler({
@@ -20,7 +20,8 @@ describe("equipment search input service", () => {
       },
     });
 
-    for (const query of ["s", "sp", "spr", "spra", "spray pellets"]) {
+    let previous = "";
+    for (const query of ["D", "Da", "Dag", "Dagg", "Dagge", "Dagger"]) {
       scheduleEquipmentSearchInput(
         {
           dataset: { stepId: "starting-equipment-level-5" },
@@ -28,24 +29,87 @@ describe("equipment search input service", () => {
           selectionStart: query.length,
         },
         scheduler,
+        previous,
         (state) => captured.push(state)
       );
+      previous = query;
+      expect(captured.at(-1)?.query).toBe(query);
+      await vi.advanceTimersByTimeAsync(8);
     }
 
-    await vi.advanceTimersByTimeAsync(EQUIPMENT_SEARCH_DELAY_MS - 1);
     expect(rendered).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(4);
 
     expect(rendered).toHaveLength(1);
     expect(rendered[0]).toMatchObject({
       stepId: "starting-equipment-level-5",
-      query: "spray pellets",
+      query: "Dagger",
     });
     expect(captured.at(-1)).toEqual({
       stepId: "starting-equipment-level-5",
-      query: "spray pellets",
-      cursor: 13,
+      query: "Dagger",
+      cursor: 6,
     });
+  });
+
+  it.each([
+    ["", "spray pellets", 5],
+    ["dagger", "", 0],
+  ] as const)("flushes a bulk change from '%s' to '%s' on the next task", async (previous, value, cursor) => {
+    const render = vi.fn(async () => undefined);
+    const capture = vi.fn();
+    const scheduler = createEquipmentSearchScheduler({ render });
+    const pending = scheduler.schedule("gear", previous);
+    const latest = scheduleEquipmentSearchInput(
+      { dataset: { stepId: "gear" }, value, selectionStart: cursor },
+      scheduler,
+      previous,
+      capture
+    );
+    expect(capture).toHaveBeenCalledWith({ stepId: "gear", query: value, cursor });
+    expect(pending && scheduler.isCurrent(pending)).toBe(false);
+    expect(render).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render).toHaveBeenCalledWith(latest, expect.anything());
+    await vi.runAllTimersAsync();
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets an immediate facet overtake a queued paste without replaying either search", async () => {
+    const render = vi.fn(async () => undefined);
+    const scheduler = createEquipmentSearchScheduler({ render });
+    let previous = "";
+    for (const value of ["D", "Dagger"]) {
+      scheduleEquipmentSearchInput(
+        { dataset: { stepId: "gear" }, value, selectionStart: null },
+        scheduler,
+        previous,
+        () => {
+          previous = value;
+        }
+      );
+    }
+    const facet = scheduler.schedule("gear", previous, "immediate");
+    expect(render).toHaveBeenCalledWith(facet, expect.anything());
+    await vi.runAllTimersAsync();
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels same-turn replacements and leaves the default panel delay intact", async () => {
+    const render = vi.fn(async () => undefined);
+    const scheduler = createEquipmentSearchScheduler({ render });
+    const input = { dataset: { stepId: "gear" }, value: "Dagger", selectionStart: null };
+    scheduleEquipmentSearchInput(input, scheduler, "", vi.fn());
+    const latest = scheduleEquipmentSearchInput({ ...input, value: "" }, scheduler, input.value, vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith(latest, expect.anything());
+
+    const panel = scheduler.schedule("gear", "");
+    await vi.advanceTimersByTimeAsync(23);
+    expect(render).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(render).toHaveBeenLastCalledWith(panel, expect.anything());
   });
 
   it("aborts obsolete equipment work and starts the latest target before it settles", async () => {

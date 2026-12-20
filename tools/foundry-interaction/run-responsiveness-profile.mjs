@@ -16,7 +16,7 @@ const moduleId = "wayfinder-pf2e";
 const folder = `modules/${moduleId}/`;
 const mime = { ".js": "text/javascript", ".json": "application/json", ".css": "text/css", ".svg": "image/svg+xml" };
 const modes = [
-  "boot", "spell", "spellClick", "gear", "gearBrowse", "gearTyping", "gearCart", "gearPreview",
+  "boot", "spell", "spellClick", "gear", "gearBrowse", "gearTyping", "gearCart", "gearPreview", "gearPreviewSaved",
   "buy", "level", "navigate", "ancestry", "compact",
 ];
 const usage = `Usage: node tools/foundry-interaction/run-responsiveness-profile.mjs

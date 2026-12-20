@@ -96,6 +96,25 @@ describe("equipment drafted-size preparation", () => {
     expect(documentClass).toHaveBeenCalledTimes(4);
   });
 
+  it("ignores an autosaved cart and its timestamp but observes other flags without changing the actor", async () => {
+    const documentClass = vi.fn(PreparedSizeActor);
+    vi.stubGlobal("CONFIG", { Actor: { documentClass } });
+    const flags = { "wayfinder-pf2e": { draft: { quantity: 1 }, state: { revision: 1 } } };
+    const source = { ...blankActor().toObject(), flags, _stats: { modifiedTime: 100 } };
+    const input = { ...sizeRequest(), actor: { toObject: () => source } };
+    const memo = {};
+    await resolvePreparedDraftedEquipmentSize(input, memo);
+    flags["wayfinder-pf2e"].draft.quantity++;
+    source._stats.modifiedTime++;
+    await resolvePreparedDraftedEquipmentSize(input, memo);
+    expect(documentClass).toHaveBeenCalledTimes(1);
+    flags["wayfinder-pf2e"].state.revision++;
+    await resolvePreparedDraftedEquipmentSize(input, memo);
+    expect(documentClass).toHaveBeenCalledTimes(2);
+    expect(source.flags["wayfinder-pf2e"].draft.quantity).toBe(2);
+    expect(source._stats.modifiedTime).toBe(101);
+  });
+
   it("prepares without reuse if a module flag cannot be serialized", async () => {
     const documentClass = vi.fn(PreparedSizeActor);
     vi.stubGlobal("CONFIG", { Actor: { documentClass } });

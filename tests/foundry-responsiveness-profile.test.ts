@@ -58,7 +58,15 @@ describe("Foundry responsiveness profile", () => {
     }
     expect(profileOptions(["--mode", "boot"], env)).toMatchObject({ mode: "boot", samples: 1 });
     expect(profileOptions(["--mode", "compact"], env)).toMatchObject({ samples: 1, width: 760, instrumentDev: false });
-    for (const mode of ["navigate", "ancestry", "gearBrowse", "gearTyping", "gearCart", "gearPreview"]) {
+    for (const mode of [
+      "navigate",
+      "ancestry",
+      "gearBrowse",
+      "gearTyping",
+      "gearCart",
+      "gearPreview",
+      "gearPreviewSaved",
+    ]) {
       expect(profileOptions(["--mode", mode, "--instrument-dev"], env)).toMatchObject({ mode, instrumentDev: true });
     }
     expect(profileOptions(["--samples", "12", "--width", "760"], env)).toMatchObject({
@@ -137,6 +145,7 @@ describe("Foundry responsiveness profile", () => {
     "gearTyping",
     "gearCart",
     "gearPreview",
+    "gearPreviewSaved",
   ])("checks equipment policy before creating a %s fixture", async (mode) => {
     const { driver, game, create } = harness();
     await expect(driver.create({ ...args, mode })).rejects.toThrow(/equipment policy/);

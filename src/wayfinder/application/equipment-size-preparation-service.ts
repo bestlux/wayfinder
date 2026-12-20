@@ -1,3 +1,4 @@
+import { MODULE_ID } from "../../constants.js";
 import { cloneData } from "../../shared/cloning.js";
 import { secureRandomUuid } from "../../shared/cryptography.js";
 import { materializeStructuredCreatureSizeChoice } from "../../shared/structured-creature-size-choice.js";
@@ -70,7 +71,7 @@ export async function resolvePreparedDraftedEquipmentSize(
   const prepared = await draftedActorSource(input);
   let source: string;
   try {
-    source = JSON.stringify(prepared.actorSource);
+    source = sizePreparationKey(prepared.actorSource);
   } catch {
     // A module can supply non-JSON flag data. Let PF2E prepare it without reuse.
     return requirePreparedEquipmentSize(constructDraftedActor(prepared));
@@ -79,6 +80,19 @@ export async function resolvePreparedDraftedEquipmentSize(
   const size = requirePreparedEquipmentSize(constructDraftedActor(prepared));
   memo.last = { actorClass: prepared.actorClass, source, size };
   return size;
+}
+
+// A draft save writes the cart and updates the actor timestamp. Neither determines
+// PF2E size. Compare the live stamped choices and all other source data instead.
+function sizePreparationKey(source: Record<string, unknown>): string {
+  const stats = { ...record(source._stats) };
+  delete stats.modifiedTime;
+  const flags = { ...record(source.flags) };
+  const wayfinder = { ...record(flags[MODULE_ID]) };
+  delete wayfinder.draft;
+  if (Object.keys(wayfinder).length) flags[MODULE_ID] = wayfinder;
+  else delete flags[MODULE_ID];
+  return JSON.stringify({ ...source, _stats: stats, flags });
 }
 
 function requirePreparedEquipmentSize(preparedActor: unknown): AcquisitionPriceSnapshot["size"] {

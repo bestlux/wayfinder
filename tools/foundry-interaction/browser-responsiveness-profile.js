@@ -5,7 +5,8 @@ globalThis.__wfProfile = (() => {
   const gearStep = "starting-equipment-level-5";
   const ancestryStep = "ancestry-level-1";
   const browsing = (mode) => mode === "gearBrowse" || mode === "gearTyping";
-  const purchasing = (mode) => mode === "gearCart" || mode === "gearPreview";
+  const previewPurchase = (mode) => mode === "gearPreview" || mode === "gearPreviewSaved";
+  const purchasing = (mode) => mode === "gearCart" || previewPurchase(mode);
   const equipment = (mode) => browsing(mode) || purchasing(mode) || ["gear", "buy", "compact"].includes(mode);
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   let app;
@@ -109,7 +110,7 @@ globalThis.__wfProfile = (() => {
         () => q("[data-wayfinder-equipment-search]") && q("[data-equipment-item]"));
       if (mode === "buy" || mode === "compact" || purchasing(mode)) {
         result.gearTotal = total();
-        const query = mode === "gearPreview" ? "D" : "Dagger";
+        const query = previewPurchase(mode) ? "D" : "Dagger";
         await observe(() => input(q("[data-wayfinder-equipment-search]"), query),
           () => gearHost()?.dataset.wayfinderRenderedQuery === query && dagger());
       }
@@ -179,7 +180,7 @@ globalThis.__wfProfile = (() => {
     const actions = buildActions(mode, gearTotal);
     const warmups = mode === "compact" ? 0 : mode === "level" ? 1 : 2;
     if (!PerformanceObserver.supportedEntryTypes.includes("longtask")) throw Error("Long tasks unavailable.");
-    const trackPurchase = mode === "buy" || mode === "gearPreview";
+    const trackPurchase = mode === "buy" || previewPurchase(mode);
     const calls = globalThis.__wfProfileCalls ?? (mode === "gearTyping" || trackPurchase ? {} : null);
     let firstRender;
     const restore = calls && trackCalls(calls, trackPurchase ? () => { firstRender ??= performance.now(); } : null);
@@ -374,6 +375,16 @@ globalThis.__wfProfile = (() => {
       q('[data-wayfinder-action="remove-equipment-line"]')?.disabled === false;
   }
 
+  // In the paced case a real draft write separates actions. Keep that wait outside the timers.
+  async function waitForSavedCart(count) {
+    const deadline = performance.now() + 5000;
+    while (app.actor.getFlag("wayfinder-pf2e", "draft")?.acquisition?.lines?.length !== count) {
+      if (performance.now() >= deadline) throw Error("Cart was not saved.");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
   function purchaseActions(mode) {
     const uuid = dagger()?.dataset.sourceUuid;
     const quick = () => q(`[data-equipment-quick-add][data-source-uuid="${uuid}"]`);
@@ -418,7 +429,9 @@ globalThis.__wfProfile = (() => {
       await sample("previewOther", other.click, other.ready);
       await sample("previewDagger", target.click, target.ready);
       await sample("addFromPreview", () => buy().click(), () => cartReady(1) && target.ready());
+      if (mode === "gearPreviewSaved") await waitForSavedCart(1);
       await sample("removeWithPreview", remove, () => cartReady(0) && target.ready());
+      if (mode === "gearPreviewSaved") await waitForSavedCart(0);
     };
   }
 

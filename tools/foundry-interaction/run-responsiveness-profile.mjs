@@ -15,7 +15,7 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const moduleId = "wayfinder-pf2e";
 const folder = `modules/${moduleId}/`;
 const mime = { ".js": "text/javascript", ".json": "application/json", ".css": "text/css", ".svg": "image/svg+xml" };
-const modes = ["boot", "spell", "spellClick", "gear", "gearBrowse", "buy", "level", "navigate", "ancestry", "compact"];
+const modes = ["boot", "spell", "spellClick", "gear", "gearBrowse", "gearTyping", "buy", "level", "navigate", "ancestry", "compact"];
 const usage = `Usage: node tools/foundry-interaction/run-responsiveness-profile.mjs
   --mode <${modes.join("|")}>  Default spell.
   --module-root <path>  Candidate checkout or package, defaults to this checkout.
@@ -64,6 +64,11 @@ export function summarize(samples) {
       frame50: quantile("present", 0.5), frame95: quantile("present", 0.95),
       shells: group.filter((s) => s.shell).length, mounted: quantile("rows", 1),
       ...(group[0].longTasks != null && { longTasks: group.reduce((sum, s) => sum + s.longTasks, 0) }),
+      ...(group[0].lastPresent != null && {
+        lastReady50: quantile("lastReady", 0.5), lastReady95: quantile("lastReady", 0.95),
+        lastFrame50: quantile("lastPresent", 0.5), lastFrame95: quantile("lastPresent", 0.95),
+        renders: group.reduce((sum, s) => sum + s.renders, 0),
+      }),
       ...(group[0].calls && { calls50: Object.fromEntries(Object.keys(group[0].calls).map((key) =>
         [key, percentile(group.map((s) => s.calls[key]), 0.5)])) }),
       ...(group[0].layout && { layout: group[0].layout }),

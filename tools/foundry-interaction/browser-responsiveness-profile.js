@@ -4,7 +4,8 @@ globalThis.__wfProfile = (() => {
   const spellStep = "spell-choice-wizard-spellbook-level-5";
   const gearStep = "starting-equipment-level-5";
   const ancestryStep = "ancestry-level-1";
-  const equipment = (mode) => ["gear", "gearBrowse", "buy", "compact"].includes(mode);
+  const browsing = (mode) => mode === "gearBrowse" || mode === "gearTyping";
+  const equipment = (mode) => browsing(mode) || ["gear", "buy", "compact"].includes(mode);
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   let app;
   const q = (selector) => app.element.querySelector(selector);
@@ -136,7 +137,8 @@ globalThis.__wfProfile = (() => {
         observer = new MutationObserver(check);
         observer.observe(app.element, { childList: true, subtree: true, attributes: true, characterData: true });
         timer = setTimeout(() => reject(Error("Action never settled.")), 7000);
-        action();
+        const pending = action();
+        if (pending instanceof Promise) pending.catch(reject);
         check();
       });
     } finally {
@@ -162,7 +164,7 @@ globalThis.__wfProfile = (() => {
       });
     }
     wrap(app, "render");
-    for (const pack of game.packs.values()) {
+    for (const pack of globalThis.__wfProfileCalls ? game.packs.values() : []) {
       wrap(pack, "getDocument");
       wrap(pack, "getDocuments");
     }
@@ -174,11 +176,11 @@ globalThis.__wfProfile = (() => {
     const actions = buildActions(mode, gearTotal);
     const warmups = mode === "compact" ? 0 : mode === "level" ? 1 : 2;
     if (!PerformanceObserver.supportedEntryTypes.includes("longtask")) throw Error("Long tasks unavailable.");
-    const calls = globalThis.__wfProfileCalls;
+    const calls = globalThis.__wfProfileCalls ?? (mode === "gearTyping" ? {} : null);
     const restore = calls && trackCalls(calls);
     let longTasks = 0;
     const tasks = new PerformanceObserver((list) => { longTasks += list.getEntries().length; });
-    const sample = (measured) => async (name, action, correct) => {
+    const sample = (measured) => async (name, action, correct, burst) => {
       await frame();
       const rail = q(".wizard-rail");
       const first = q(".option-row");
@@ -197,9 +199,14 @@ globalThis.__wfProfile = (() => {
       if (name && measured) rows.push({
         name, ready: +ready.toFixed(1), present: +present.toFixed(1),
         shell: rail !== q(".wizard-rail"), firstReplaced: !!first && !first.isConnected,
-        rows: all(mode === "gearBrowse" ? "[data-equipment-item]" : ".option-row").length,
-        ...(mode === "gearBrowse" && { results: total() }),
-        longTasks, ...(calls && { calls: { ...calls } }),
+        rows: all(browsing(mode) ? "[data-equipment-item]" : ".option-row").length,
+        ...(browsing(mode) && { results: total() }),
+        ...(burst && {
+          lastReady: +(start + ready - burst.lastInput).toFixed(1),
+          lastPresent: +(start + present - burst.lastInput).toFixed(1),
+          renders: calls.render,
+        }),
+        longTasks, ...(globalThis.__wfProfileCalls && { calls: { ...calls } }),
       });
     };
     try {
@@ -242,7 +249,7 @@ globalThis.__wfProfile = (() => {
     };
   }
 
-  function gearBrowseActions() {
+  function gearBrowseActions(mode) {
     const available = () => q('[data-filter-key="availability"][data-value="available"]');
     const weapon = () => q('[data-filter-key="type"][data-value="weapon"]');
     const chipCount = (chip) => Number(chip?.querySelector(".equipment-filter-count")?.textContent);
@@ -258,11 +265,15 @@ globalThis.__wfProfile = (() => {
       const items = all("[data-equipment-item]");
       if (!items.length) return false;
       if (type) return total() === weapons && items.every((item) => item.dataset.filterType === "weapon");
+      // The publication slug can match every entry. The first item must still be re-ranked.
+      if (query === "D") return total() > weapons && total() <= full &&
+        items[0].querySelector(".equipment-result-name")?.textContent === "Dagger";
       if (query) return total() > 0 && total() < full && (matches == null || matches === total()) &&
         items[0].querySelector(".equipment-result-name")?.textContent === "Dagger";
       return total() === full && items[0].dataset.sourceUuid === first;
     }
     if (!first || !(weapons > 0 && weapons < full) || !ready(false, "")) throw Error("Unexpected gear filters.");
+    if (mode === "gearTyping") return gearTypingActions((query) => ready(false, query));
     return async (sample) => {
       for (const on of [true, false]) {
         await sample(on ? "weaponOn" : "weaponOff", () => weapon().click(), () => ready(on, ""));
@@ -276,8 +287,67 @@ globalThis.__wfProfile = (() => {
     };
   }
 
+  function gearTypingActions(ready) {
+    const node = q("[data-wayfinder-equipment-search]");
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const results = () => all("[data-equipment-item]").map((item) => item.dataset.sourceUuid).join("|");
+    let expected;
+    const correct = () => ready("Dagger") && (!expected || results() === expected);
+    function checkInput(query) {
+      if (document.activeElement !== node || node.value !== query ||
+          node.selectionStart !== query.length || node.selectionEnd !== query.length) throw Error("Lost gear input or caret.");
+    }
+    node.focus();
+    return async (sample) => {
+      checkInput("");
+      let lostFocus = false;
+      const onBlur = () => { lostFocus = true; };
+      const burst = {};
+      let settled = false;
+      let stale = false;
+      const observer = new MutationObserver(() => {
+        const current = gearHost()?.dataset.wayfinderRenderedQuery;
+        if (current !== burst.prior && current !== "Dagger") stale = true;
+        if (settled && !correct()) stale = true;
+        if (!settled && correct()) settled = true;
+      });
+      node.addEventListener("blur", onBlur);
+      try {
+        await sample("burst", async () => {
+          for (const prefix of ["D", "Da", "Dag", "Dagg", "Dagge"]) {
+            input(node, prefix);
+            await wait(8);
+          }
+          burst.prior = gearHost().dataset.wayfinderRenderedQuery;
+          observer.observe(gearHost(), { attributes: true, childList: true, subtree: true });
+          burst.lastInput = performance.now();
+          input(node, "Dagger");
+        }, correct, burst);
+        expected ??= results();
+        checkInput("Dagger");
+        // Keep delayed commits under observation outside the measured response interval.
+        await wait(350);
+        if (!correct() || stale || lostFocus) throw Error("Unstable gear search.");
+        checkInput("Dagger");
+      } finally {
+        observer.disconnect();
+        node.removeEventListener("blur", onBlur);
+      }
+      await sample(null, () => input(node, "Dagge"), () => gearHost()?.dataset.wayfinderRenderedQuery === "Dagge" && dagger());
+      checkInput("Dagge");
+      await sample("edit", () => input(node, "Dagger"), correct);
+      checkInput("Dagger");
+      await sample("clear", () => input(node, ""), () => ready(""));
+      checkInput("");
+      await sample("firstKey", () => input(node, "D"), () => ready("D"));
+      checkInput("D");
+      await sample(null, () => input(node, ""), () => ready(""));
+      checkInput("");
+    };
+  }
+
   function buildActions(mode, gearTotal) {
-    if (mode === "gearBrowse") return gearBrowseActions();
+    if (browsing(mode)) return gearBrowseActions(mode);
     if (mode === "navigate") {
       const steps = all(".step-link").map((node) => node.dataset.stepId);
       const previous = steps[steps.indexOf(spellStep) - 1];

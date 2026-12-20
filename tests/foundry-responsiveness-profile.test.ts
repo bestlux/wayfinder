@@ -58,7 +58,7 @@ describe("Foundry responsiveness profile", () => {
     }
     expect(profileOptions(["--mode", "boot"], env)).toMatchObject({ mode: "boot", samples: 1 });
     expect(profileOptions(["--mode", "compact"], env)).toMatchObject({ samples: 1, width: 760, instrumentDev: false });
-    for (const mode of ["navigate", "ancestry", "gearBrowse"]) {
+    for (const mode of ["navigate", "ancestry", "gearBrowse", "gearTyping"]) {
       expect(profileOptions(["--mode", mode, "--instrument-dev"], env)).toMatchObject({ mode, instrumentDev: true });
     }
     expect(profileOptions(["--samples", "12", "--width", "760"], env)).toMatchObject({
@@ -92,6 +92,25 @@ describe("Foundry responsiveness profile", () => {
     expect(result.showAll).not.toHaveProperty("calls50");
   });
 
+  it("keeps whole burst and last input timings separate and counts all renders", () => {
+    const result = summarize([
+      { name: "burst", ready: 72, present: 85, lastReady: 31, lastPresent: 44, renders: 1 },
+      { name: "burst", ready: 79, present: 90, lastReady: 35, lastPresent: 46, renders: 2 },
+      { name: "edit", ready: 33, present: 49 },
+    ]);
+    expect(result.burst).toMatchObject({
+      n: 2,
+      ready50: 72,
+      frame95: 90,
+      lastReady50: 31,
+      lastReady95: 35,
+      lastFrame50: 44,
+      lastFrame95: 46,
+      renders: 3,
+    });
+    expect(result.edit).not.toHaveProperty("lastFrame50");
+  });
+
   it("checks world and GM access before creating the actor or cleaning up", async () => {
     const { driver, game, actor, create } = harness();
     await expect(driver.create({ ...args, world: "different" })).rejects.toThrow(/world/);
@@ -103,9 +122,9 @@ describe("Foundry responsiveness profile", () => {
     expect(actor.delete).not.toHaveBeenCalled();
   });
 
-  it("checks equipment policy before creating a browsing fixture", async () => {
+  it.each(["gearBrowse", "gearTyping"])("checks equipment policy before creating a %s fixture", async (mode) => {
     const { driver, game, create } = harness();
-    await expect(driver.create({ ...args, mode: "gearBrowse" })).rejects.toThrow(/equipment policy/);
+    await expect(driver.create({ ...args, mode })).rejects.toThrow(/equipment policy/);
     expect(game.settings.get).toHaveBeenCalledWith(args.moduleId, "equipmentPolicy");
     expect(create).not.toHaveBeenCalled();
   });

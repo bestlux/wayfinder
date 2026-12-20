@@ -1,6 +1,6 @@
 # Beta Readiness Foundry Smoke
 
-Last updated: 2026-11-20.
+Last updated December 20, 2026.
 
 This is the launch-readiness live smoke layer for Wayfinder. It complements unit tests by exercising the built module inside a real Foundry world against live PF2E compendia.
 
@@ -46,6 +46,18 @@ The companion static class audit checks the maintained smoke matrix against the 
 ```powershell
 npm run audit:classes
 ```
+
+## 2026-12-20 Wayfinder 0.12.0
+
+The release candidate `57d9d4cfc734610fcca43c1f76bdfedc8ea5f85c` passed all 2,955 tests in 231 suites, including the long-preview keyboard, wrapping and scroll checks. Formatting, lint, generated files, build, policy checks and both strict TypeScript checks passed.
+
+The isolated installation used [Foundry 14.371](https://foundryvtt.com/releases/14.371) and [PF2E 8.7.2](https://github.com/foundryvtt/pf2e/releases/tag/pf2e-8.7.2). The [system manifest](https://github.com/foundryvtt/pf2e/releases/download/pf2e-8.7.2/system.json) requires and verifies 14.371. The audit of tagged PF2E 8.7.2 class data still reports two classes without maintained scenarios, Necromancer and Runesmith, for 27 of 29 covered. The physical-grant gate passed against clean PF2E 8.4.1 source at `bf1502676d863c73d67fd615af78c73ff908c10f`. No fresh 8.4.1 runtime test was performed.
+
+The Wizard level 1–5 Apply and rerun passed before the full coordinator run. In `.wayfinder-smoke/release-0120-preview`, all eleven suites passed. These covered 55 executions across 54 distinct character scenarios, a failed Apply and retry, GM and owner roles, English and Simplified Chinese, seven focused cases and fifteen aggregate checks. The served module manifest and 265 JavaScript files matched the commit. A fresh GM session verified the same party, nine protected settings and locale after cleanup. The isolated world was shut down and the temporary data directory removed.
+
+The [purchase access comparison](wayfinder-purchase-accessibility.md) covers the packaged build in the local testing world. Across three items and two window widths, the price and purchase button were visible together in all 18 sampled positions, up from three. The 1,120 timed actions cover previews, purchases and removals. The main gain is reaching Buy without scrolling.
+
+The [release workflow](https://github.com/bestlux/wayfinder/actions/runs/50686623705) published [Wayfinder 0.12.0](https://github.com/bestlux/wayfinder/releases/tag/v0.12.0) from the qualified commit on the first attempt. The public ZIP matched the qualified ZIP byte for byte, SHA-256 `8620b96536d996467770f59f2c61c9765bcf48211772291e3678a5bc6aea4f1f`. The archive passed integrity and content checks for all 318 entries. The latest, versioned, embedded and qualified manifests matched. The Foundry dry run and registration both succeeded. The [Foundry listing](https://foundryvtt.com/packages/wayfinder-pf2e) showed 0.12.0 with the versioned manifest and verified build 14.371.
 
 ## 2026-11-20 Foundry 14.370 and PF2E 8.7.1
 

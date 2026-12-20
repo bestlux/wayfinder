@@ -15,7 +15,10 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const moduleId = "wayfinder-pf2e";
 const folder = `modules/${moduleId}/`;
 const mime = { ".js": "text/javascript", ".json": "application/json", ".css": "text/css", ".svg": "image/svg+xml" };
-const modes = ["boot", "spell", "spellClick", "gear", "gearBrowse", "gearTyping", "buy", "level", "navigate", "ancestry", "compact"];
+const modes = [
+  "boot", "spell", "spellClick", "gear", "gearBrowse", "gearTyping", "gearCart", "gearPreview",
+  "buy", "level", "navigate", "ancestry", "compact",
+];
 const usage = `Usage: node tools/foundry-interaction/run-responsiveness-profile.mjs
   --mode <${modes.join("|")}>  Default spell.
   --module-root <path>  Candidate checkout or package, defaults to this checkout.

@@ -5,7 +5,8 @@ globalThis.__wfProfile = (() => {
   const gearStep = "starting-equipment-level-5";
   const ancestryStep = "ancestry-level-1";
   const browsing = (mode) => mode === "gearBrowse" || mode === "gearTyping";
-  const equipment = (mode) => browsing(mode) || ["gear", "buy", "compact"].includes(mode);
+  const purchasing = (mode) => mode === "gearCart" || mode === "gearPreview";
+  const equipment = (mode) => browsing(mode) || purchasing(mode) || ["gear", "buy", "compact"].includes(mode);
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   let app;
   const q = (selector) => app.element.querySelector(selector);
@@ -106,10 +107,11 @@ globalThis.__wfProfile = (() => {
     if (equipment(mode)) {
       await observe(() => q(`[data-wayfinder-action="select-step"][data-step-id="${gearStep}"]`).click(),
         () => q("[data-wayfinder-equipment-search]") && q("[data-equipment-item]"));
-      if (mode === "buy" || mode === "compact") {
+      if (mode === "buy" || mode === "compact" || purchasing(mode)) {
         result.gearTotal = total();
-        await observe(() => input(q("[data-wayfinder-equipment-search]"), "Dagger"),
-          () => gearHost()?.dataset.wayfinderRenderedQuery === "Dagger" && dagger());
+        const query = mode === "gearPreview" ? "D" : "Dagger";
+        await observe(() => input(q("[data-wayfinder-equipment-search]"), query),
+          () => gearHost()?.dataset.wayfinderRenderedQuery === query && dagger());
       }
     }
     return result;
@@ -199,8 +201,8 @@ globalThis.__wfProfile = (() => {
       if (name && measured) rows.push({
         name, ready: +ready.toFixed(1), present: +present.toFixed(1),
         shell: rail !== q(".wizard-rail"), firstReplaced: !!first && !first.isConnected,
-        rows: all(browsing(mode) ? "[data-equipment-item]" : ".option-row").length,
-        ...(browsing(mode) && { results: total() }),
+        rows: all(browsing(mode) || purchasing(mode) ? "[data-equipment-item]" : ".option-row").length,
+        ...((browsing(mode) || purchasing(mode)) && { results: total() }),
         ...(burst && {
           lastReady: +(start + ready - burst.lastInput).toFixed(1),
           lastPresent: +(start + present - burst.lastInput).toFixed(1),
@@ -346,8 +348,73 @@ globalThis.__wfProfile = (() => {
     };
   }
 
+  // The level-five lump-sum fixture starts with 270 gp and each Dagger costs 2 sp.
+  // Check the displayed money as well as the field value, which changes before the edit commits.
+  function cartReady(quantity) {
+    const [spent, left] = all(".equipment-purse-figures strong");
+    const price = quantity ? `${2 * quantity} sp` : "0 gp";
+    if (spent?.textContent !== price || left?.textContent !== (quantity ? `269 gp ${10 - 2 * quantity} sp` : "270 gp") ||
+        q('[data-wayfinder-action="review-equipment-purchases"]')?.disabled !== !quantity ||
+        q('[data-wayfinder-action="retain-all-equipment"]')?.disabled !== !!quantity) return false;
+    const lines = all(".equipment-cart-line");
+    if (!quantity) return !lines.length && !!q(".equipment-cart-empty");
+    return lines.length === 1 && !lines[0].classList.contains("is-blocked") &&
+      q(".equipment-cart-copy strong")?.textContent === "Dagger" && q(".equipment-cart-price")?.textContent === price &&
+      q("[data-wayfinder-equipment-quantity]")?.valueAsNumber === quantity &&
+      q('[data-wayfinder-action="remove-equipment-line"]')?.disabled === false;
+  }
+
+  function purchaseActions(mode) {
+    const uuid = dagger()?.dataset.sourceUuid;
+    const quick = () => q(`[data-equipment-quick-add][data-source-uuid="${uuid}"]`);
+    const remove = () => q('[data-wayfinder-action="remove-equipment-line"]').click();
+    if (!uuid || quick()?.dataset.equipmentQuickAdd !== "20" || quick().disabled || !cartReady(0)) {
+      throw Error("Unexpected Dagger or starting budget.");
+    }
+    if (mode === "gearCart") {
+      const change = (delta) => q(`[data-wayfinder-action="change-equipment-quantity"][data-delta="${delta}"]`).click();
+      return async (sample) => {
+        await sample(null, () => quick().click(), () => cartReady(1));
+        await sample("increment", () => change(1), () => cartReady(2));
+        await sample("decrement", () => change(-1), () => cartReady(1));
+        await sample("typeQuantity", () => {
+          const field = q("[data-wayfinder-equipment-quantity]");
+          input(field, "3");
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        }, () => cartReady(3));
+        await sample("remove", remove, () => cartReady(0));
+      };
+    }
+
+    const buy = () => q('.equipment-detail [data-wayfinder-action="add-equipment-item"][data-funding="currency"]');
+    const preview = (name, price) => {
+      const start = all("[data-equipment-item]").find((el) => el.querySelector(".equipment-result-name")?.textContent === name);
+      if (start?.dataset.filterType !== "weapon" || start.querySelector(".equipment-result-price")?.textContent !== price) {
+        throw Error("Unexpected preview weapon or price.");
+      }
+      const { sourceUuid } = start.dataset;
+      const row = () => q(`[data-equipment-item][data-source-uuid="${sourceUuid}"]`);
+      return {
+        click: () => row().click(),
+        ready: () => q(".equipment-detail")?.dataset.equipmentPreview === sourceUuid &&
+          q(".equipment-detail h4")?.textContent === name && q(".equipment-detail-price")?.textContent === price &&
+          !!q(".equipment-detail-description")?.textContent.trim() && buy()?.dataset.sourceUuid === sourceUuid &&
+          !buy().disabled && row()?.getAttribute("aria-pressed") === "true",
+      };
+    };
+    const other = preview("Dart", "1 cp");
+    const target = preview("Dagger", "2 sp");
+    return async (sample) => {
+      await sample("previewOther", other.click, other.ready);
+      await sample("previewDagger", target.click, target.ready);
+      await sample("addFromPreview", () => buy().click(), () => cartReady(1) && target.ready());
+      await sample("removeWithPreview", remove, () => cartReady(0) && target.ready());
+    };
+  }
+
   function buildActions(mode, gearTotal) {
     if (browsing(mode)) return gearBrowseActions(mode);
+    if (purchasing(mode)) return purchaseActions(mode);
     if (mode === "navigate") {
       const steps = all(".step-link").map((node) => node.dataset.stepId);
       const previous = steps[steps.indexOf(spellStep) - 1];

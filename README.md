@@ -43,7 +43,7 @@ https://github.com/bestlux/wayfinder/releases/latest/download/module.json
 
 Foundry's package updater will follow it for future versions. Older releases stay installable from their own [release pages](https://github.com/bestlux/wayfinder/releases).
 
-Wayfinder requires Foundry VTT v14 and PF2E 8.4.1 or newer. Version 0.11.2 targets Foundry 14.370 and PF2E 8.7.1. See the [live smoke log](docs/coverage/beta-readiness-smoke.md) for the tested flows.
+Wayfinder requires Foundry VTT v14 and PF2E 8.4.1 or newer. Version 0.12.0 targets Foundry 14.371 and PF2E 8.7.2. See the [live smoke log](docs/coverage/beta-readiness-smoke.md) for the tested flows.
 
 ## Using Wayfinder
 

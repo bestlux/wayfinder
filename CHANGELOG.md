@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 - 2026-12-20
+
+- Jump straight to unfinished choices from the draft footer and choose a target level in one step. The step list and equipment review also fit smaller windows.
+- Open Wayfinder and browse large spell and equipment lists faster. Filtering and switching previews keep more of the builder in place, including the current search field and keyboard focus.
+- Add eligible equipment directly from the catalogue. When reading a preview, the price and purchase options stay above the scrolling description. Each item remembers its own reading position.
+- Update quantities and buy from previews with less waiting. Wayfinder still checks the item, price and funding rules before adding it to the cart.
+- Resolve conflicting draft saves in the builder and guard against older results overwriting newer choices.
+- Update compatibility for Foundry VTT 14.371 and PF2E 8.7.2. The PF2E minimum remains 8.4.1.
+
 ## 0.11.2 - 2026-11-20
 
 - Keep saved level-up drafts editable when a PF2E update changes a selected feat. For example, an older draft containing Hedge Mage Dedication can now be revised before Apply enters recovery.

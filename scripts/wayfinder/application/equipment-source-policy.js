@@ -18,7 +18,7 @@ const EQUIPMENT_TAB_ITEM_TYPES = new Set([
  */
 export function discoverInstalledEquipmentPackDescriptors(input) {
     const descriptors = [];
-    for (const value of collectionValues(input.packs)) {
+    for (const value of packSnapshot(input.packs)) {
         const pack = record(value);
         const metadata = record(pack.metadata);
         const id = nonEmpty(pack.collection) ? pack.collection.trim() : nonEmpty(metadata.id) ? metadata.id.trim() : "";
@@ -26,17 +26,13 @@ export function discoverInstalledEquipmentPackDescriptors(input) {
             continue;
         const family = packFamily(id);
         const documentName = firstNonEmpty(pack.documentName, metadata.type) || null;
-        const indexedTypes = new Set(collectionValues(pack.index)
-            .map((entry) => record(entry).type)
-            .filter(nonEmpty));
         descriptors.push({
             id,
             family,
             label: firstNonEmpty(metadata.label, id),
             packageName: firstNonEmpty(metadata.packageName, family),
             documentName,
-            equipmentTab: id === CORE_EQUIPMENT_PACK_ID ||
-                (documentName === "Item" && [...indexedTypes].some((type) => EQUIPMENT_TAB_ITEM_TYPES.has(type))),
+            equipmentTab: id === CORE_EQUIPMENT_PACK_ID || (documentName === "Item" && indexHasEquipment(pack.index)),
         });
     }
     return descriptors.sort((left, right) => left.id.localeCompare(right.id));
@@ -106,12 +102,29 @@ function collectionValues(value) {
     const values = record(value).values;
     if (typeof values !== "function")
         return [];
+    return values.call(value);
+}
+function packSnapshot(packs) {
     try {
-        return [...values.call(value)];
+        return [...collectionValues(packs)];
     }
     catch {
         return [];
     }
+}
+// Each policy check reads the live index. One matching type certifies a mixed pack.
+function indexHasEquipment(index) {
+    try {
+        for (const entry of collectionValues(index)) {
+            const type = record(entry).type;
+            if (typeof type === "string" && EQUIPMENT_TAB_ITEM_TYPES.has(type))
+                return true;
+        }
+    }
+    catch {
+        return false;
+    }
+    return false;
 }
 function packFamily(value) {
     return (value.split(".")[0] ?? value).trim().toLowerCase();

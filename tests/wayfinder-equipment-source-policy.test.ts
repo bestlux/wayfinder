@@ -5,6 +5,50 @@ import {
 } from "../src/wayfinder/application/equipment-source-policy";
 
 describe("equipment source isolation", () => {
+  it("skips core and non-Item indexes and stops scanning mixed packs at the first equipment type", () => {
+    const visits: string[] = [];
+    function trackedPack(id: string, documentName: string) {
+      return {
+        collection: id,
+        documentName,
+        get index() {
+          visits.push(id);
+          return {
+            *values() {
+              for (const type of ["feat", "armor", "weapon"]) {
+                visits.push(type);
+                yield { type };
+              }
+            },
+          };
+        },
+      };
+    }
+    const installedEquipmentPacks = discoverInstalledEquipmentPackDescriptors({
+      packs: [
+        trackedPack("pf2e.equipment-srd", "Item"),
+        trackedPack("pf2e.actors", "Actor"),
+        trackedPack("pf2e.mixed", "Item"),
+      ],
+    });
+    expect(visits).toEqual(["pf2e.mixed", "feat", "armor"]);
+    expect(installedEquipmentPacks.filter((pack) => pack.equipmentTab).map((pack) => pack.id)).toEqual([
+      "pf2e.equipment-srd",
+      "pf2e.mixed",
+    ]);
+  });
+
+  it("rechecks a mutated index on each read even if the pack and index size are unchanged", () => {
+    const index = new Map([["one", { type: "spell" }]]);
+    const packs = [{ collection: "homebrew.items", documentName: "Item", index }];
+    const classified = () => discoverInstalledEquipmentPackDescriptors({ packs })[0]?.equipmentTab;
+    expect(classified()).toBe(false);
+    index.set("one", { type: "weapon" });
+    expect(classified()).toBe(true);
+    index.set("one", { type: "feat" });
+    expect(classified()).toBe(false);
+  });
+
   it("enables installed PF2E equipment descriptors when the raw world entry is absent", () => {
     const installedEquipmentPacks = discoverInstalledEquipmentPackDescriptors({
       packs: packs([

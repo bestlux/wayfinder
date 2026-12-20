@@ -13,6 +13,15 @@ export interface PrepareDraftedEquipmentActorInput {
 
 export type PrepareDraftedEquipmentActor = (input: PrepareDraftedEquipmentActorInput) => Promise<unknown>;
 
+/** One successful UI preparation. Never retain a temporary PF2E actor or a price. */
+export interface DraftedEquipmentSizeMemo {
+  last?: {
+    readonly actorClass: unknown;
+    readonly source: string;
+    readonly size: AcquisitionPriceSnapshot["size"];
+  };
+}
+
 export function materializedPhysicalItemSize(
   size: AcquisitionPriceSnapshot["size"]
 ): "tiny" | "med" | "lg" | "huge" | "grg" {
@@ -28,7 +37,8 @@ export function materializedPhysicalItemSize(
 }
 
 export async function resolvePreparedDraftedEquipmentSize(
-  input: PrepareDraftedEquipmentActorInput & { readonly prepareDraftedActor: PrepareDraftedEquipmentActor }
+  input: PrepareDraftedEquipmentActorInput & { readonly prepareDraftedActor: PrepareDraftedEquipmentActor },
+  memo?: DraftedEquipmentSizeMemo
 ): Promise<AcquisitionPriceSnapshot["size"]> {
   const draftedSelections = Object.values(input.draft.selections).filter(
     (selection) => selection.itemType === "ancestry" || selection.itemType === "heritage"
@@ -51,8 +61,24 @@ export async function resolvePreparedDraftedEquipmentSize(
       "Equipment size preparation cannot mix missing or ambiguous drafted ancestry and heritage selections."
     );
   }
-  const preparedActor = await input.prepareDraftedActor(input);
-  return requirePreparedEquipmentSize(preparedActor);
+  if (!memo || input.prepareDraftedActor !== prepareTransientDraftedEquipmentActor) {
+    return requirePreparedEquipmentSize(await input.prepareDraftedActor(input));
+  }
+
+  // Re-read the selected documents and stamp choices even on a hit. The same UUID
+  // can have new PF2E rules since the catalogue opened. Compare before minting IDs.
+  const prepared = await draftedActorSource(input);
+  let source: string;
+  try {
+    source = JSON.stringify(prepared.actorSource);
+  } catch {
+    // A module can supply non-JSON flag data. Let PF2E prepare it without reuse.
+    return requirePreparedEquipmentSize(constructDraftedActor(prepared));
+  }
+  if (memo.last?.actorClass === prepared.actorClass && memo.last.source === source) return memo.last.size;
+  const size = requirePreparedEquipmentSize(constructDraftedActor(prepared));
+  memo.last = { actorClass: prepared.actorClass, source, size };
+  return size;
 }
 
 function requirePreparedEquipmentSize(preparedActor: unknown): AcquisitionPriceSnapshot["size"] {
@@ -69,6 +95,10 @@ function requirePreparedEquipmentSize(preparedActor: unknown): AcquisitionPriceS
 export async function prepareTransientDraftedEquipmentActor(
   input: PrepareDraftedEquipmentActorInput
 ): Promise<unknown> {
+  return constructDraftedActor(await draftedActorSource(input));
+}
+
+async function draftedActorSource(input: PrepareDraftedEquipmentActorInput) {
   const selections = Object.values(input.draft.selections).filter(
     (selection) => selection.itemType === "ancestry" || selection.itemType === "heritage"
   );
@@ -77,19 +107,21 @@ export async function prepareTransientDraftedEquipmentActor(
   if (ancestrySelections.length !== 1 || heritageSelections.length > 1) {
     throw new TypeError("Equipment size preparation requires one drafted ancestry and at most one heritage.");
   }
-  const itemSources: Record<string, unknown>[] = [];
-  for (const selection of selections) {
-    if (selection.itemType !== "ancestry" && selection.itemType !== "heritage") continue;
-    const document = await input.fetchDocumentByUuid(selection.uuid);
-    const source = documentSource(document);
-    if (!source || record(source).type !== selection.itemType) {
-      throw new TypeError(`The drafted ${selection.itemType} document cannot prepare authoritative actor size.`);
-    }
-    const stamped = cloneData(source) as Record<string, unknown>;
-    applyDraftedSingletonChoices(stamped, selection.itemType, input.draft.singletonChoices);
-    stamped._id = transientId();
-    itemSources.push(stamped);
-  }
+  const itemSources = await Promise.all(
+    selections.map(async (selection) => {
+      const document = await input.fetchDocumentByUuid(selection.uuid);
+      const source = documentSource(document);
+      if (
+        !source ||
+        source.type !== selection.itemType ||
+        (selection.itemType !== "ancestry" && selection.itemType !== "heritage")
+      ) {
+        throw new TypeError(`The drafted ${selection.itemType} document cannot prepare authoritative actor size.`);
+      }
+      applyDraftedSingletonChoices(source, selection.itemType, input.draft.singletonChoices);
+      return source;
+    })
+  );
   const actorToObject = record(input.actor).toObject;
   if (typeof actorToObject !== "function") {
     throw new TypeError("Equipment size preparation requires a PF2E actor document.");
@@ -105,11 +137,20 @@ export async function prepareTransientDraftedEquipmentActor(
   details.level = level;
   actorSystem.details = details;
   actorSource.system = actorSystem;
-  actorSource._id = transientId();
   actorSource.name = `Wayfinder drafted-size preparation ${input.targetLevel}`;
   actorSource.items = itemSources;
   const actorClass = record(record(CONFIG).Actor).documentClass;
   if (typeof actorClass !== "function") throw new Error("PF2E actor preparation is unavailable.");
+  return { actorClass, actorSource, itemSources };
+}
+
+function constructDraftedActor({
+  actorClass,
+  actorSource,
+  itemSources,
+}: Awaited<ReturnType<typeof draftedActorSource>>) {
+  for (const item of itemSources) item._id = transientId();
+  actorSource._id = transientId();
   return new (actorClass as new (source: unknown, context: unknown) => unknown)(actorSource, { temporary: true });
 }
 
@@ -150,11 +191,11 @@ function applyDraftedSingletonChoices(
   }
 }
 
-function documentSource(document: unknown): Readonly<Record<string, unknown>> | null {
+function documentSource(document: unknown): Record<string, unknown> | null {
   const toObject = record(document).toObject;
   if (typeof toObject !== "function") return null;
   const source = (toObject as (source?: boolean) => unknown).call(document, true);
-  return source && typeof source === "object" ? (cloneData(source) as Readonly<Record<string, unknown>>) : null;
+  return source && typeof source === "object" ? (cloneData(source) as Record<string, unknown>) : null;
 }
 
 function embeddedActorItems(actor: unknown): readonly unknown[] {

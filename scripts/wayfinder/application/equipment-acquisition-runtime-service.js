@@ -255,13 +255,19 @@ export function createEquipmentAcquisitionRuntime(options) {
         }
         return catalogue;
     };
-    const resolveDraftedEquipmentSize = (actor, draft) => requireDraftedAncestryEquipmentSize({
+    let uiSizeMemo = {};
+    const invalidatePreparation = () => {
+        uiSizeMemo = {};
+        browsePreparedRecordCache.clear();
+        draftedEquipmentSizeCache.clear();
+    };
+    const resolveDraftedEquipmentSize = (actor, draft, memo) => resolvePreparedDraftedEquipmentSize({
         actor,
         draft,
         targetLevel: draft.targetLevel,
         fetchDocumentByUuid,
         prepareDraftedActor,
-    });
+    }, memo);
     const cachedDraftedEquipmentSize = (actor, draft, actorPricingFingerprint = fingerprintActorPricingContext(actor)) => {
         const draftSnapshot = snapshotDraftedEquipmentSizeMaterial(draft);
         const cacheKey = actorPricingFingerprint
@@ -275,7 +281,7 @@ export function createEquipmentAcquisitionRuntime(options) {
                 return cached;
             }
         }
-        const pending = resolveDraftedEquipmentSize(actor, draftSnapshot).then((size) => {
+        const pending = resolveDraftedEquipmentSize(actor, draftSnapshot, uiSizeMemo).then((size) => {
             if (cacheKey &&
                 fingerprintActorPricingContext(actor) !== actorPricingFingerprint &&
                 draftedEquipmentSizeCache.get(cacheKey) === pending) {
@@ -686,7 +692,7 @@ export function createEquipmentAcquisitionRuntime(options) {
             const { catalogue } = await requireHealthyCatalogue(policy, context);
             const resolved = await catalogue.resolveForApply(context, request.sourceUuid);
             assertSupportedCandidate(resolved);
-            const targetSize = await resolveDraftedEquipmentSize(request.actor, request.draft);
+            const targetSize = await resolveDraftedEquipmentSize(request.actor, request.draft, uiSizeMemo);
             const priced = await buildResolvedPrice({
                 resolved,
                 requestedQuantity: 1,
@@ -1058,10 +1064,10 @@ export function createEquipmentAcquisitionRuntime(options) {
                 return removeTitanMaulerLines(request.acquisition, "source-changed");
             }
         },
+        invalidatePreparation,
         invalidatePack(packId) {
             packRevision++;
-            browsePreparedRecordCache.clear();
-            draftedEquipmentSizeCache.clear();
+            invalidatePreparation();
             for (const catalogue of catalogues.values())
                 catalogue.invalidatePack(packId);
         },
@@ -1514,17 +1520,17 @@ function buildSimpleResolvedPriceFromPrepared(input) {
         : normalized.kind === "missing"
             ? { kind: "missing" }
             : { kind: "unparseable" };
-    const baseline = createAcquisitionPriceSnapshot({
+    const basis = {
         basePrice,
         size: input.targetSize,
         sizeSensitive: preparedFacts.sizeSensitive,
         preciousMaterial: preparedFacts.preciousMaterial,
         adjustedBulkPriceCopper: preparedFacts.preciousMaterial ? preparedFacts.totalCopper : null,
-        configurationPriceCopper: 0,
         pricePer: normalized.per,
         sourceQuantity: normalized.sourceQuantity,
         requestedQuantity: input.requestedQuantity,
-    });
+    };
+    const baseline = createAcquisitionPriceSnapshot({ ...basis, configurationPriceCopper: 0 });
     if (baseline.ok === false)
         throw new TypeError(baseline.message);
     if ((normalized.copperValue ?? 0) > 0 && preparedFacts.totalCopper === 0) {
@@ -1536,17 +1542,7 @@ function buildSimpleResolvedPriceFromPrepared(input) {
     if (!Number.isSafeInteger(configurationPriceCopper) || configurationPriceCopper < 0) {
         throw new TypeError("PF2E prepared equipment pricing differs from Wayfinder's reviewed price basis.");
     }
-    const snapshot = createAcquisitionPriceSnapshot({
-        basePrice,
-        size: input.targetSize,
-        sizeSensitive: preparedFacts.sizeSensitive,
-        preciousMaterial: preparedFacts.preciousMaterial,
-        adjustedBulkPriceCopper: preparedFacts.preciousMaterial ? preparedFacts.totalCopper : null,
-        configurationPriceCopper,
-        pricePer: normalized.per,
-        sourceQuantity: normalized.sourceQuantity,
-        requestedQuantity: input.requestedQuantity,
-    });
+    const snapshot = configurationPriceCopper === 0 ? baseline : createAcquisitionPriceSnapshot({ ...basis, configurationPriceCopper });
     if (snapshot.ok === false)
         throw new TypeError(snapshot.message);
     if (snapshot.value.unitPriceCopper !== preparedFacts.totalCopper) {
@@ -1812,9 +1808,6 @@ function invalidateTitanMaulerVerification(acquisition) {
         changed: invalidated !== acquisition,
         reason: "verification-failed",
     };
-}
-async function requireDraftedAncestryEquipmentSize(input) {
-    return resolvePreparedDraftedEquipmentSize(input);
 }
 function permanence(itemType) {
     return itemType === "ammo" || itemType === "consumable" ? "consumable" : "permanent";

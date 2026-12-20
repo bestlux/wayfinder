@@ -41,18 +41,8 @@ describe("equipment drafted-size preparation", () => {
 
   it("lets a prepared heritage CreatureSize override the selected ancestry size", async () => {
     vi.stubGlobal("CONFIG", { Actor: { documentClass: PreparedSizeActor } });
-    const draft = draftedAncestry();
+    const draft = draftedWithHeritage();
     draft.singletonChoices["singleton-choice-ancestry-automaton-size-level-1"] = "small";
-    draft.selections["heritage-level-1"] = {
-      slotId: "heritage-level-1",
-      packId: "pf2e.heritages",
-      documentId: "littlehorn",
-      uuid: HERITAGE_UUID,
-      itemType: "heritage",
-      featType: null,
-      name: "Littlehorn Minotaur",
-      level: 0,
-    };
 
     await expect(
       resolvePreparedDraftedEquipmentSize({
@@ -64,6 +54,74 @@ describe("equipment drafted-size preparation", () => {
         prepareDraftedActor: prepareTransientDraftedEquipmentActor,
       })
     ).resolves.toBe("medium");
+  });
+
+  it("rereads both documents and detects a changed or missing heritage at the same UUID", async () => {
+    const documentClass = vi.fn(PreparedSizeActor);
+    vi.stubGlobal("CONFIG", { Actor: { documentClass } });
+    const heritage = littlehorn();
+    let available = true;
+    const fetchDocumentByUuid = vi.fn(async (uuid: string) =>
+      uuid === ANCESTRY_UUID ? document(automaton()) : available ? document(heritage) : null
+    );
+    const input = { ...sizeRequest(draftedWithHeritage()), fetchDocumentByUuid };
+    const memo = {};
+    const resolve = () => resolvePreparedDraftedEquipmentSize(input, memo);
+
+    await expect(resolve()).resolves.toBe("medium");
+    await expect(resolve()).resolves.toBe("medium");
+    expect(fetchDocumentByUuid).toHaveBeenCalledTimes(4);
+    expect(documentClass).toHaveBeenCalledTimes(1);
+
+    heritage.system.rules[0]!.value = "lg";
+    await expect(resolve()).resolves.toBe("large");
+    expect(documentClass).toHaveBeenCalledTimes(2);
+    available = false;
+    await expect(resolve()).rejects.toThrow(/heritage document/i);
+  });
+
+  it("prepares again when a stamped choice, target level or actor source changes", async () => {
+    const documentClass = vi.fn(PreparedSizeActor);
+    vi.stubGlobal("CONFIG", { Actor: { documentClass } });
+    const input = sizeRequest();
+    const memo = {};
+    const resolve = () => resolvePreparedDraftedEquipmentSize(input, memo);
+    await expect(resolve()).resolves.toBe("medium");
+    input.draft.singletonChoices["singleton-choice-ancestry-automaton-size-level-1"] = "small";
+    await expect(resolve()).resolves.toBe("small");
+    input.targetLevel = 5;
+    await resolve();
+    input.actor = { toObject: () => ({ ...blankActor().toObject(), flags: { pf2e: { changed: true } } }) };
+    await resolve();
+    expect(documentClass).toHaveBeenCalledTimes(4);
+  });
+
+  it("prepares without reuse if a module flag cannot be serialized", async () => {
+    const documentClass = vi.fn(PreparedSizeActor);
+    vi.stubGlobal("CONFIG", { Actor: { documentClass } });
+    const actor = { toObject: () => ({ ...blankActor().toObject(), flags: { extra: { value: 1n } } }) };
+    const input = { ...sizeRequest(), actor };
+    const memo = {};
+    await expect(resolvePreparedDraftedEquipmentSize(input, memo)).resolves.toBe("medium");
+    await expect(resolvePreparedDraftedEquipmentSize(input, memo)).resolves.toBe("medium");
+    expect(documentClass).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepares every time without a memo or when using a custom actor preparer", async () => {
+    const documentClass = vi.fn(PreparedSizeActor);
+    vi.stubGlobal("CONFIG", { Actor: { documentClass } });
+    const input = sizeRequest();
+    await resolvePreparedDraftedEquipmentSize(input);
+    await resolvePreparedDraftedEquipmentSize(input);
+    expect(documentClass).toHaveBeenCalledTimes(2);
+
+    const prepareDraftedActor = vi
+      .fn()
+      .mockResolvedValueOnce(preparedExistingActor("sm"))
+      .mockResolvedValueOnce(preparedExistingActor("lg"));
+    const memo = {};
+    await expect(resolvePreparedDraftedEquipmentSize({ ...input, prepareDraftedActor }, memo)).resolves.toBe("small");
+    await expect(resolvePreparedDraftedEquipmentSize({ ...input, prepareDraftedActor }, memo)).resolves.toBe("large");
   });
 
   it("prefers PF2E prepared naturalSize for Plane-Hopper equipment sizing", async () => {
@@ -192,6 +250,31 @@ function draftedAncestry() {
     level: 0,
   };
   return draft;
+}
+
+function draftedWithHeritage() {
+  const draft = draftedAncestry();
+  draft.selections["heritage-level-1"] = {
+    slotId: "heritage-level-1",
+    packId: "pf2e.heritages",
+    documentId: "littlehorn",
+    uuid: HERITAGE_UUID,
+    itemType: "heritage",
+    featType: null,
+    name: "Littlehorn Minotaur",
+    level: 0,
+  };
+  return draft;
+}
+
+function sizeRequest(draft = draftedAncestry()) {
+  return {
+    actor: blankActor(),
+    draft,
+    targetLevel: 1,
+    fetchDocumentByUuid: async () => document(automaton()),
+    prepareDraftedActor: prepareTransientDraftedEquipmentActor,
+  };
 }
 
 function automaton() {

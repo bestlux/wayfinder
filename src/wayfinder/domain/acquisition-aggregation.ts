@@ -30,9 +30,15 @@ export function findCurrencyCartAggregationTargets(
   lines: readonly AcquisitionLineDraft[],
   incoming: AcquisitionLineDraft
 ): readonly AcquisitionLineDraft[] {
-  const incomingKey = currencyCartAggregationKey(incoming);
-  if (incomingKey === null) return [];
-  return lines.filter((line) => currencyCartAggregationKey(line) === incomingKey);
+  const matches: AcquisitionLineDraft[] = [];
+  let incomingKey: string | null = null;
+  for (const line of lines) {
+    if (line.sourceUuid !== incoming.sourceUuid) continue;
+    incomingKey ??= currencyCartAggregationKey(incoming);
+    if (incomingKey === null) break;
+    if (currencyCartAggregationKey(line) === incomingKey) matches.push(line);
+  }
+  return matches;
 }
 
 export function aggregateRequestedQuantity(prices: readonly AcquisitionPriceSnapshot[]): number {

@@ -21,7 +21,8 @@ Hooks.once("init", () => {
         onEquipmentPolicyChange: rerenderOpenWayfinderApps,
     });
     warmWayfinderTemplates();
-    registerFoundryEquipmentAcquisitionRuntime();
+    const equipment = registerFoundryEquipmentAcquisitionRuntime();
+    Hooks.on("updateSetting", equipment.invalidatePreparation);
     registerPersistedDraftWriteGuardHook();
     registerPackSourceCacheInvalidation((packId) => {
         invalidateFoundryEquipmentCataloguePack(packId);

@@ -18,6 +18,7 @@ import {
   type EquipmentCatalogueEntry,
   type EquipmentCataloguePackLike,
 } from "../src/wayfinder/application/equipment-catalogue-service";
+import { prepareTransientDraftedEquipmentActor } from "../src/wayfinder/application/equipment-size-preparation-service";
 import type { EquipmentSourceDiagnostic } from "../src/wayfinder/application/equipment-source-policy";
 import {
   createAcquisitionDraft,
@@ -1618,6 +1619,55 @@ describe("equipment acquisition runtime", () => {
     });
     expect(getIndex).toHaveBeenCalledTimes(2);
     expect(getDocument).toHaveBeenCalledTimes(7);
+  });
+
+  it("reuses only the UI size and still prepares purchase prices and Apply from live documents", async () => {
+    const actorClass = vi.fn(
+      class {
+        system = { traits: { naturalSize: "med" } };
+      }
+    );
+    vi.stubGlobal("CONFIG", { Actor: { documentClass: actorClass } });
+    try {
+      let source = dagger();
+      const getDocument = vi.fn(async () => document(source));
+      const preparePhysicalItem = vi.fn(prepareTestPhysicalItem);
+      const { runtime, request } = fixture(
+        { getIndex: async () => [source], getDocument },
+        {
+          actor: { id: "actor-1", toObject: () => ({ type: "character", system: {} }) },
+          fetchDocumentByUuid: async () => ({ toObject: () => ({ type: "ancestry", system: { size: "med" } }) }),
+          prepareDraftedActor: prepareTransientDraftedEquipmentActor,
+          preparePhysicalItem,
+          prepareBrowsePhysicalItems: prepareTestBrowsePhysicalItems,
+        }
+      );
+      const buy = () => runtime.uiAdapter.prepareLine({ ...request, sourceUuid: DAGGER_UUID });
+      await runtime.uiAdapter.project(request);
+      expect(actorClass).toHaveBeenCalledTimes(1);
+      expect((await buy()).price.unitPriceCopper).toBe(20);
+      source = dagger({ priceSp: 3 });
+      expect((await buy()).price.unitPriceCopper).toBe(30);
+      expect(actorClass).toHaveBeenCalledTimes(1);
+      expect(preparePhysicalItem).toHaveBeenCalledTimes(2);
+      runtime.invalidatePack(PACK_ID);
+      await buy();
+      expect(actorClass).toHaveBeenCalledTimes(2);
+      runtime.invalidatePreparation();
+      const line = await buy();
+      expect(actorClass).toHaveBeenCalledTimes(3);
+      request.draft.acquisition = { ...request.draft.acquisition!, lines: [line] };
+      await runtime.resolveSourceForApply({
+        actor: request.actor,
+        characterDraft: request.draft,
+        acquisition: request.draft.acquisition,
+        entry: preparedEntry(line),
+      });
+      expect(actorClass).toHaveBeenCalledTimes(4);
+      expect(preparePhysicalItem).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps prepare and Apply hydration fresh after warming the browse cache", async () => {

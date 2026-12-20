@@ -20,10 +20,18 @@ export function canonicalAcquisitionAggregationKey(material) {
     return canonicalJson(material);
 }
 export function findCurrencyCartAggregationTargets(lines, incoming) {
-    const incomingKey = currencyCartAggregationKey(incoming);
-    if (incomingKey === null)
-        return [];
-    return lines.filter((line) => currencyCartAggregationKey(line) === incomingKey);
+    const matches = [];
+    let incomingKey = null;
+    for (const line of lines) {
+        if (line.sourceUuid !== incoming.sourceUuid)
+            continue;
+        incomingKey ??= currencyCartAggregationKey(incoming);
+        if (incomingKey === null)
+            break;
+        if (currencyCartAggregationKey(line) === incomingKey)
+            matches.push(line);
+    }
+    return matches;
 }
 export function aggregateRequestedQuantity(prices) {
     let total = 0;

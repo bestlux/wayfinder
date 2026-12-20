@@ -1613,6 +1613,20 @@
 
 /* ── Responsive ────────────────────────────────────────── */
 
+/* Keep the shelf and preview still when the first ordinary purchase replaces the empty message. */
+@container wayfinder-root (width > 980px) {
+  .wayfinder-app .equipment-cart-empty,
+  .wayfinder-app .equipment-cart-line {
+    min-height: 3rem;
+  }
+
+  .wayfinder-app .equipment-cart-empty {
+    flex-direction: row;
+    margin: 0;
+    padding: 0.3rem 0.5rem;
+  }
+}
+
 @container wayfinder-root (max-width: 980px) {
   /* Keep the active recipe, budget, eligibility and authority in view. The
      existing disclosure also reveals who selected it and when. */

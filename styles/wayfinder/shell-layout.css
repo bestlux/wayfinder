@@ -3,6 +3,8 @@
 .wizard-frame {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
+  /* Use the available height without measuring both columns for an implicit auto row. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   flex: 1;
   border: 1px solid rgba(95, 77, 57, 0.22);

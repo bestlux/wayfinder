@@ -12,7 +12,7 @@ export function materializedPhysicalItemSize(size) {
     };
     return sizes[size];
 }
-export async function resolvePreparedDraftedEquipmentSize(input) {
+export async function resolvePreparedDraftedEquipmentSize(input, memo) {
     const draftedSelections = Object.values(input.draft.selections).filter((selection) => selection.itemType === "ancestry" || selection.itemType === "heritage");
     const draftedAncestries = draftedSelections.filter((selection) => selection.itemType === "ancestry");
     const draftedHeritages = draftedSelections.filter((selection) => selection.itemType === "heritage");
@@ -28,8 +28,25 @@ export async function resolvePreparedDraftedEquipmentSize(input) {
     if (draftedAncestries.length !== 1 || draftedHeritages.length > 1) {
         throw new TypeError("Equipment size preparation cannot mix missing or ambiguous drafted ancestry and heritage selections.");
     }
-    const preparedActor = await input.prepareDraftedActor(input);
-    return requirePreparedEquipmentSize(preparedActor);
+    if (!memo || input.prepareDraftedActor !== prepareTransientDraftedEquipmentActor) {
+        return requirePreparedEquipmentSize(await input.prepareDraftedActor(input));
+    }
+    // Re-read the selected documents and stamp choices even on a hit. The same UUID
+    // can have new PF2E rules since the catalogue opened. Compare before minting IDs.
+    const prepared = await draftedActorSource(input);
+    let source;
+    try {
+        source = JSON.stringify(prepared.actorSource);
+    }
+    catch {
+        // A module can supply non-JSON flag data. Let PF2E prepare it without reuse.
+        return requirePreparedEquipmentSize(constructDraftedActor(prepared));
+    }
+    if (memo.last?.actorClass === prepared.actorClass && memo.last.source === source)
+        return memo.last.size;
+    const size = requirePreparedEquipmentSize(constructDraftedActor(prepared));
+    memo.last = { actorClass: prepared.actorClass, source, size };
+    return size;
 }
 function requirePreparedEquipmentSize(preparedActor) {
     const system = record(record(preparedActor).system);
@@ -43,26 +60,26 @@ function requirePreparedEquipmentSize(preparedActor) {
     return size;
 }
 export async function prepareTransientDraftedEquipmentActor(input) {
+    return constructDraftedActor(await draftedActorSource(input));
+}
+async function draftedActorSource(input) {
     const selections = Object.values(input.draft.selections).filter((selection) => selection.itemType === "ancestry" || selection.itemType === "heritage");
     const ancestrySelections = selections.filter((selection) => selection.itemType === "ancestry");
     const heritageSelections = selections.filter((selection) => selection.itemType === "heritage");
     if (ancestrySelections.length !== 1 || heritageSelections.length > 1) {
         throw new TypeError("Equipment size preparation requires one drafted ancestry and at most one heritage.");
     }
-    const itemSources = [];
-    for (const selection of selections) {
-        if (selection.itemType !== "ancestry" && selection.itemType !== "heritage")
-            continue;
+    const itemSources = await Promise.all(selections.map(async (selection) => {
         const document = await input.fetchDocumentByUuid(selection.uuid);
         const source = documentSource(document);
-        if (!source || record(source).type !== selection.itemType) {
+        if (!source ||
+            source.type !== selection.itemType ||
+            (selection.itemType !== "ancestry" && selection.itemType !== "heritage")) {
             throw new TypeError(`The drafted ${selection.itemType} document cannot prepare authoritative actor size.`);
         }
-        const stamped = cloneData(source);
-        applyDraftedSingletonChoices(stamped, selection.itemType, input.draft.singletonChoices);
-        stamped._id = transientId();
-        itemSources.push(stamped);
-    }
+        applyDraftedSingletonChoices(source, selection.itemType, input.draft.singletonChoices);
+        return source;
+    }));
     const actorToObject = record(input.actor).toObject;
     if (typeof actorToObject !== "function") {
         throw new TypeError("Equipment size preparation requires a PF2E actor document.");
@@ -75,12 +92,17 @@ export async function prepareTransientDraftedEquipmentActor(input) {
     details.level = level;
     actorSystem.details = details;
     actorSource.system = actorSystem;
-    actorSource._id = transientId();
     actorSource.name = `Wayfinder drafted-size preparation ${input.targetLevel}`;
     actorSource.items = itemSources;
     const actorClass = record(record(CONFIG).Actor).documentClass;
     if (typeof actorClass !== "function")
         throw new Error("PF2E actor preparation is unavailable.");
+    return { actorClass, actorSource, itemSources };
+}
+function constructDraftedActor({ actorClass, actorSource, itemSources, }) {
+    for (const item of itemSources)
+        item._id = transientId();
+    actorSource._id = transientId();
     return new actorClass(actorSource, { temporary: true });
 }
 function applyDraftedSingletonChoices(source, itemType, choices) {

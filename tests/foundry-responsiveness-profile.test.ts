@@ -34,7 +34,9 @@ function harness() {
     user: { isGM: true },
     system: { id: "pf2e" },
     modules: new Map([[args.moduleId, { active: true }]]),
-    actors: new Map([[actor.id, actor]]),
+    actors: Object.assign(new Map([[actor.id, actor]]), { some: () => false }),
+    i18n: { lang: "en" },
+    settings: { get: vi.fn(() => ({ higherLevelStartAuthority: "disabled" })) },
   };
   const create = vi.fn();
   const driver = runInNewContext(script, { game, Actor: { create } });
@@ -56,7 +58,7 @@ describe("Foundry responsiveness profile", () => {
     }
     expect(profileOptions(["--mode", "boot"], env)).toMatchObject({ mode: "boot", samples: 1 });
     expect(profileOptions(["--mode", "compact"], env)).toMatchObject({ samples: 1, width: 760, instrumentDev: false });
-    for (const mode of ["navigate", "ancestry"]) {
+    for (const mode of ["navigate", "ancestry", "gearBrowse"]) {
       expect(profileOptions(["--mode", mode, "--instrument-dev"], env)).toMatchObject({ mode, instrumentDev: true });
     }
     expect(profileOptions(["--samples", "12", "--width", "760"], env)).toMatchObject({
@@ -99,6 +101,13 @@ describe("Foundry responsiveness profile", () => {
     await expect(driver.cleanup(args)).rejects.toThrow(/user/);
     expect(create).not.toHaveBeenCalled();
     expect(actor.delete).not.toHaveBeenCalled();
+  });
+
+  it("checks equipment policy before creating a browsing fixture", async () => {
+    const { driver, game, create } = harness();
+    await expect(driver.create({ ...args, mode: "gearBrowse" })).rejects.toThrow(/equipment policy/);
+    expect(game.settings.get).toHaveBeenCalledWith(args.moduleId, "equipmentPolicy");
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("deletes only the recorded actor when name, marker and ID still match after close", async () => {

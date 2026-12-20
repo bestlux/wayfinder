@@ -4,7 +4,7 @@ globalThis.__wfProfile = (() => {
   const spellStep = "spell-choice-wizard-spellbook-level-5";
   const gearStep = "starting-equipment-level-5";
   const ancestryStep = "ancestry-level-1";
-  const equipment = (mode) => ["gear", "buy", "compact"].includes(mode);
+  const equipment = (mode) => ["gear", "gearBrowse", "buy", "compact"].includes(mode);
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   let app;
   const q = (selector) => app.element.querySelector(selector);
@@ -105,7 +105,7 @@ globalThis.__wfProfile = (() => {
     if (equipment(mode)) {
       await observe(() => q(`[data-wayfinder-action="select-step"][data-step-id="${gearStep}"]`).click(),
         () => q("[data-wayfinder-equipment-search]") && q("[data-equipment-item]"));
-      if (mode !== "gear") {
+      if (mode === "buy" || mode === "compact") {
         result.gearTotal = total();
         await observe(() => input(q("[data-wayfinder-equipment-search]"), "Dagger"),
           () => gearHost()?.dataset.wayfinderRenderedQuery === "Dagger" && dagger());
@@ -196,7 +196,9 @@ globalThis.__wfProfile = (() => {
       if (!correct()) throw Error("Stale result.");
       if (name && measured) rows.push({
         name, ready: +ready.toFixed(1), present: +present.toFixed(1),
-        shell: rail !== q(".wizard-rail"), rows: all(".option-row").length, firstReplaced: !!first && !first.isConnected,
+        shell: rail !== q(".wizard-rail"), firstReplaced: !!first && !first.isConnected,
+        rows: all(mode === "gearBrowse" ? "[data-equipment-item]" : ".option-row").length,
+        ...(mode === "gearBrowse" && { results: total() }),
         longTasks, ...(calls && { calls: { ...calls } }),
       });
     };
@@ -240,7 +242,42 @@ globalThis.__wfProfile = (() => {
     };
   }
 
+  function gearBrowseActions() {
+    const available = () => q('[data-filter-key="availability"][data-value="available"]');
+    const weapon = () => q('[data-filter-key="type"][data-value="weapon"]');
+    const chipCount = (chip) => Number(chip?.querySelector(".equipment-filter-count")?.textContent);
+    const full = total();
+    const weapons = chipCount(weapon());
+    const first = q("[data-equipment-item]")?.dataset.sourceUuid;
+    let matches;
+
+    // With availability on, its contextual count includes the current type and text filters.
+    function ready(type, query) {
+      if (available()?.getAttribute("aria-pressed") !== "true" || weapon()?.getAttribute("aria-pressed") !== String(type) ||
+          gearHost()?.dataset.wayfinderRenderedQuery !== query || chipCount(available()) !== total()) return false;
+      const items = all("[data-equipment-item]");
+      if (!items.length) return false;
+      if (type) return total() === weapons && items.every((item) => item.dataset.filterType === "weapon");
+      if (query) return total() > 0 && total() < full && (matches == null || matches === total()) &&
+        items[0].querySelector(".equipment-result-name")?.textContent === "Dagger";
+      return total() === full && items[0].dataset.sourceUuid === first;
+    }
+    if (!first || !(weapons > 0 && weapons < full) || !ready(false, "")) throw Error("Unexpected gear filters.");
+    return async (sample) => {
+      for (const on of [true, false]) {
+        await sample(on ? "weaponOn" : "weaponOff", () => weapon().click(), () => ready(on, ""));
+      }
+      const node = q("[data-wayfinder-equipment-search]");
+      for (const query of ["Dagger", ""]) {
+        await sample(query ? "search" : "clear", () => input(node, query), () => ready(false, query));
+        if (document.activeElement !== node || node.value !== query) throw Error("Lost gear search focus or text.");
+        if (query) matches ??= total();
+      }
+    };
+  }
+
   function buildActions(mode, gearTotal) {
+    if (mode === "gearBrowse") return gearBrowseActions();
     if (mode === "navigate") {
       const steps = all(".step-link").map((node) => node.dataset.stepId);
       const previous = steps[steps.indexOf(spellStep) - 1];
